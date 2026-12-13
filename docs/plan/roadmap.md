@@ -13,18 +13,19 @@ Each milestone ends with a release (the updater and installers exist from M0, so
   - write tags + cover + chapters into an mp4 with ffmpeg `-c copy`, and into an mkv with mkvpropedit.
 - Check every source's current terms, keys and limits (open questions).
 
-## M1: music
+## M1: online video (first)
+- Find the video: `.info.json`, `purl` tag, `[id]` in the file name, then a search by title + uploader.
+- yt-dlp metadata: uploader, dates, description, tags, chapters, heatmap, thumbnail.
+- SponsorBlock segments as optional chapters.
+- Write mp4/mkv/webm/m4a/mp3 (ffmpeg, no re-encode) and flac/ogg/opus (lofty); update or create `.info.json`; heatmap graph in the detail pane.
+- Review UI: current vs proposed per field, other search results, cover preview.
+- Undo journal; release 0.1.0.
+
+## M2: music
 - Identify by IDs, fingerprint, tags and file name; score candidates.
 - MusicBrainz + Cover Art Archive; Deezer/iTunes cover fallback.
 - Review UI: current vs proposed per field, other candidates, cover picker.
 - Write with lofty; undo journal; "only empty fields" vs "replace".
-- Release 0.1.0.
-
-## M2: online video
-- Find the video: `.info.json`, `purl` tag, `[id]` in the file name, then a search by title + uploader.
-- yt-dlp metadata: uploader, dates, description, tags, chapters, heatmap, thumbnail.
-- SponsorBlock segments as optional chapters.
-- Write mp4/mkv/webm; update or create `.info.json`; heatmap graph in the detail pane.
 
 ## M3: movies and TV
 - File name parser (title, year, SxxEyy, quality tokens ignored).
@@ -40,4 +41,8 @@ Each milestone ends with a release (the updater and installers exist from M0, so
 ## M5: Tagsort together
 - "Open in Tagsort" when done, and "Fill metadata first" from Tagsort.
 - Extract the shared crate (metadata reader, updater, menus helpers) used by both apps.
-- Maybe: a headless mode (`tagfill --folder X --auto 95`) for the Jellyfin library on the server.
+- A command-line mode for scripts (`tagfill --auto 95 <folder>`).
+
+## Later
+- Books and audiobooks: Open Library, Google Books; covers, authors, series, narrators; EPUB metadata and m4b chapters.
+- Podcasts.

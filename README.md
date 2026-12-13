@@ -10,7 +10,7 @@ Tagsort's twin: Tagsort sorts files by their metadata, Tagfill fills that metada
 
 ## Status
 
-Planning. Start with [the spec](docs/plan/spec.md), then the [roadmap](docs/plan/roadmap.md) and the [open questions](docs/plan/open-questions.md).
+Planning. Start with [the spec](docs/plan/spec.md), then the [roadmap](docs/plan/roadmap.md) and the [decisions](docs/plan/decisions.md).
 
 ## License
 

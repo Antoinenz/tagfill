@@ -4,6 +4,8 @@ Tagfill is Tagsort's twin. Tagsort *uses* metadata to sort files; Tagfill *finds
 
 ## The problem
 
+Tagfill is for people without a media server, or whose player does not fetch metadata itself (Apple Music/TV, VLC, IINA, phones, car stereos). Jellyfin, Plex and Kodi already do this on their own.
+
 Downloaded or ripped media often has thin metadata: a YouTube rip with only a title, an mp3 with no album or cover, a movie called `the.matrix.1999.1080p.mkv`, a podcast with no chapters. Players (Jellyfin, Apple Music, Plex, Kodi) then show it badly, and Tagsort has nothing to sort on.
 
 Tagfill picks a folder, works out what each file is, looks it up, shows what it found next to what the file has now, and writes what you accept. Undo is one click, as in Tagsort.
@@ -16,7 +18,8 @@ Tagfill picks a folder, works out what each file is, looks it up, shows what it 
 | Online video (YouTube and others yt-dlp supports) | title, uploader/channel, upload date, description, tags, categories, chapters, **heatmap** ("most replayed"), thumbnail as cover, source URL, SponsorBlock segments as chapters |
 | Movies | title, original title, year, overview, genres, director, cast, studio, rating, poster, backdrop, logo, IMDb/TMDB IDs |
 | TV episodes | show, season, episode, episode title, air date, overview, show and season posters, episode still |
-| Podcasts / audiobooks (later) | show, episode, chapters, cover; for audiobooks: author, narrator, series |
+| Books and audiobooks (later) | title, author, series, narrator, publisher, ISBN, cover; EPUB metadata, m4b chapters |
+| Podcasts (later) | show, episode, chapters, cover |
 
 ## How it identifies a file
 
@@ -56,7 +59,7 @@ All of this needs checking against current terms and limits in M0 (see open ques
 - **Audio** (mp3, m4a, flac, ogg, opus, wav…): through `lofty`, in place: ID3v2.4, MP4 atoms, Vorbis comments, embedded pictures.
 - **mp4/m4v/mov:** ffmpeg remux with `-c copy` (no re-encode) for tags, cover (`attached_pic`) and chapters.
 - **mkv/webm:** `mkvpropedit` when present (in-place, fast: tags, cover attachment, chapters), ffmpeg remux otherwise.
-- **Sidecars** (option, on by default for video): Jellyfin/Kodi `.nfo`, `poster.jpg`, `fanart.jpg`, `folder.jpg`; yt-dlp-style `.info.json` updated with the new fields. Useful on read-only or network shares and for Jellyfin, which reads them.
+- **Sidecars** (options): yt-dlp-style `.info.json` updated with the new fields (on for online video, it holds the heatmap); cover image next to the file; Kodi-style `.nfo` (off: media servers fetch their own metadata, and Tagfill is for people without one).
 - **Heatmap:** there is no standard tag for it. Kept in the `.info.json` (yt-dlp's own format, so other tools read it) and optionally as an embedded JSON tag; Tagfill shows it as a little graph over the file's timeline.
 - **Chapters:** embedded (mp4/mkv/m4a/mp3 CHAP frames) and listed in the sidecar.
 
