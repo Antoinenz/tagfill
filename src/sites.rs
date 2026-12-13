@@ -564,6 +564,33 @@ pub static SITES: &[Site] = &[
     },
 ];
 
+impl std::fmt::Debug for Site {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+pub fn by_name(name: &str) -> Option<&'static Site> {
+    SITES.iter().find(|s| s.name == name)
+}
+
+/// Site names in alphabetical order, for pickers.
+pub fn names() -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = SITES.iter().map(|s| s.name).collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v
+}
+
+/// True when a link is on one of these sites.
+pub fn link_on(url: &str, on: &[&'static Site]) -> bool {
+    let lower = url.to_lowercase();
+    on.iter().any(|s| {
+        lower.contains(s.domain)
+            || (s.name == "YouTube" && lower.contains("youtu.be"))
+            || (s.name == "X" && lower.contains("twitter.com"))
+    })
+}
+
 /// Sites named in a file's name or the folders it sits in.
 pub fn hinted(text: &str) -> Vec<&'static Site> {
     let lower = text.to_lowercase();

@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::fetch::{self, Cover, Hit, Info, Segment};
 use crate::identify::{self, Clue};
 use crate::probe::{self, Current};
+use crate::sites::{self, Site};
 use crate::websearch::{self, WebSearch};
 
 #[derive(Clone, Debug)]
@@ -28,6 +29,8 @@ pub struct Options {
     pub web: WebSearch,
     /// True when yt-dlp borrows a browser's cookies.
     pub cookies: bool,
+    /// The sites the folder's files came from (empty: any site).
+    pub only: Vec<&'static Site>,
 }
 
 pub struct Found {
@@ -59,7 +62,7 @@ pub fn look_up(
     opts: &Options,
 ) -> Outcome {
     let clue = match want {
-        Want::Auto => identify::clue(path, current),
+        Want::Auto => identify::clue(path, current, &opts.only),
         Want::Url(u) => Clue::Url {
             url: u.clone(),
             via: "chosen link",
@@ -163,7 +166,7 @@ fn search_all(
     opts: &Options,
     failures: &mut Vec<String>,
 ) -> Vec<(Hit, f32)> {
-    let hinted = identify::hinted_sites(path);
+    let hinted = identify::hinted_sites(path, &opts.only);
     let named = |n: &str| hinted.iter().any(|s| s.name == n);
     let audio = probe::AUDIO.contains(&probe::ext_of(path).as_str());
     let mut hits: Vec<Hit> = Vec::new();
@@ -183,11 +186,28 @@ fn search_all(
         );
     }
     if opts.web.ready() {
-        let site = hinted
+        let others: Vec<&str> = hinted
             .iter()
-            .find(|s| !matches!(s.name, "YouTube" | "SoundCloud"))
-            .map(|s| s.domain);
-        add(websearch::search(&opts.web, q, site), failures);
+            .filter(|s| !matches!(s.name, "YouTube" | "SoundCloud"))
+            .map(|s| s.domain)
+            .collect();
+        if opts.only.is_empty() || others.is_empty() {
+            if opts.only.is_empty() {
+                add(
+                    websearch::search(&opts.web, q, others.first().copied()),
+                    failures,
+                );
+            }
+        } else {
+            // One search per chosen site, so each gets its share of results.
+            let mut done: Vec<&str> = Vec::new();
+            for d in others.into_iter().take(4) {
+                if !done.contains(&d) {
+                    add(websearch::search(&opts.web, q, Some(d)), failures);
+                    done.push(d);
+                }
+            }
+        }
     } else if elsewhere && !named("YouTube") && !named("SoundCloud") {
         let names: Vec<&str> = hinted.iter().map(|s| s.name).collect();
         failures.push(format!(
@@ -198,6 +218,7 @@ fn search_all(
     let mut seen: Vec<String> = Vec::new();
     let mut scored: Vec<(Hit, f32)> = hits
         .into_iter()
+        .filter(|h| opts.only.is_empty() || sites::link_on(&h.url, &opts.only))
         .filter(|h| {
             let new = !seen.contains(&h.url);
             seen.push(h.url.clone());
@@ -317,6 +338,7 @@ mod live {
             sponsorblock: true,
             web: WebSearch::default(),
             cookies: false,
+            only: Vec::new(),
         };
         let current = Current {
             duration: Some(213.0),
@@ -381,6 +403,7 @@ mod live {
             sponsorblock: false,
             web: WebSearch::default(),
             cookies: false,
+            only: Vec::new(),
         };
         for (name, len, site) in [
             ("/dl/Tag a friend [6742501081818877190].mp4", 27.0, "TikTok"),

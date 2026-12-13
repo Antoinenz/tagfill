@@ -147,6 +147,8 @@ struct Saved {
     web: websearch::WebSearch,
     /// A browser whose cookies yt-dlp borrows ("" for none).
     cookies_browser: String,
+    /// For each folder, the sites its files came from (none: any site).
+    folder_sites: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Saved {
@@ -162,6 +164,7 @@ impl Default for Saved {
             skipped_version: String::new(),
             web: websearch::WebSearch::default(),
             cookies_browser: String::new(),
+            folder_sites: Default::default(),
         }
     }
 }
@@ -518,6 +521,9 @@ struct App {
     /// Stills grabbed for this file, with their textures.
     frames: Option<(PathBuf, Vec<(frames::Frame, egui::TextureHandle)>)>,
     frames_note: String,
+    site_filter: String,
+    /// The folder's sites changed after files were looked up.
+    sites_dirty: bool,
     #[cfg(target_os = "macos")]
     native_menu: menu::NativeMenu,
 }
@@ -564,6 +570,8 @@ impl App {
             frames_job: None,
             frames: None,
             frames_note: String::new(),
+            site_filter: String::new(),
+            sites_dirty: false,
             upd: Upd::Idle,
             upd_method: update::method(),
             show_notes: None,
@@ -683,6 +691,7 @@ impl App {
             sponsorblock: self.saved.fill.sponsorblock,
             web: self.saved.web.clone(),
             cookies: !self.saved.cookies_browser.is_empty(),
+            only: self.only_sites(),
         };
         fetch::set_cookies_browser(&self.saved.cookies_browser);
         if !self.looking() {
@@ -711,6 +720,25 @@ impl App {
             self.status = format!("Looking up {} files…", self.look_total);
         }
         self.looker.add(ctx, reqs);
+    }
+
+    /// The folder these files are from, as the key for its settings.
+    fn folder_key(&self) -> String {
+        self.scanned_root
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.saved.source.trim().to_string())
+    }
+
+    /// The sites chosen for this folder (empty: any site).
+    fn only_sites(&self) -> Vec<&'static sites::Site> {
+        self.saved
+            .folder_sites
+            .get(&self.folder_key())
+            .into_iter()
+            .flatten()
+            .filter_map(|n| sites::by_name(n))
+            .collect()
     }
 
     fn look_up_all(&mut self, ctx: &egui::Context) {
@@ -1209,6 +1237,13 @@ const BROWSERS: &[&str] = &[
     "chrome", "firefox", "safari", "edge", "brave", "opera", "vivaldi", "chromium", "whale",
 ];
 
+fn chosen_changed_since_lookup(before: &[String], now: Option<&Vec<String>>) -> bool {
+    let now: &[String] = now.map(|v| v.as_slice()).unwrap_or(&[]);
+    let mut a = before.to_vec();
+    a.sort_by_key(|n| n.to_lowercase());
+    a != now
+}
+
 const GREEN: Color32 = Color32::from_rgb(90, 180, 110);
 const AMBER: Color32 = Color32::from_rgb(210, 160, 60);
 const RED: Color32 = Color32::from_rgb(220, 100, 90);
@@ -1681,6 +1716,7 @@ impl App {
             .small()
             .weak(),
         );
+        self.folder_sites_ui(ui, ctx);
         let w = &mut self.saved.web;
         ui.horizontal(|ui| {
             ui.label("Web search:");
@@ -1884,6 +1920,7 @@ impl App {
         let can_look = self.can_look_up();
         let accept_bar = self.saved.fill.auto_accept;
         let show_segments = self.saved.fill.sponsorblock;
+        let only = self.only_sites();
         let mut want: Option<Want> = None;
         let it = &mut self.items[idx];
         ui.add_space(6.0);
@@ -2022,7 +2059,7 @@ impl App {
             );
         } else if it.state == State::New {
             ui.label(RichText::new("Not looked up yet.").weak());
-            let clue = identify::clue(&it.path, &it.current);
+            let clue = identify::clue(&it.path, &it.current, &only);
             ui.label(
                 RichText::new(match clue {
                     identify::Clue::Url { url, via } => format!("Will use the {via}: {url}"),
@@ -2116,6 +2153,95 @@ impl App {
             self.look_up(ctx, vec![(idx, w)]);
         }
         self.picture_search_ui(ui, ctx, idx);
+    }
+
+    /// "Files in this folder came from": sites that restrict every lookup in it.
+    fn folder_sites_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let key = self.folder_key();
+        if key.is_empty() {
+            return;
+        }
+        let mut chosen = self
+            .saved
+            .folder_sites
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        let before = chosen.clone();
+        ui.label("Files in this folder came from:");
+        let summary = match chosen.len() {
+            0 => "Any site".to_string(),
+            1..=3 => chosen.join(", "),
+            n => format!("{n} sites"),
+        };
+        ui.menu_button(format!("{summary} ⏷"), |ui| {
+            ui.set_min_width(220.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.site_filter)
+                    .hint_text("Filter sites…")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(!chosen.is_empty(), egui::Button::new("Any site"))
+                .clicked()
+            {
+                chosen.clear();
+            }
+            ui.separator();
+            let q = self.site_filter.to_lowercase();
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for name in sites::names() {
+                        if !q.is_empty() && !name.to_lowercase().contains(&q) {
+                            continue;
+                        }
+                        let mut on = chosen.iter().any(|c| c == name);
+                        if ui.checkbox(&mut on, name).changed() {
+                            if on {
+                                chosen.push(name.to_string());
+                            } else {
+                                chosen.retain(|c| c != name);
+                            }
+                        }
+                    }
+                });
+        })
+        .response
+        .on_hover_text(
+            "Only these sites are tried for every file in this folder: ids in file \
+             names, and searches. Plain ids like Reddit's count once a site is chosen.",
+        );
+        if chosen != before {
+            chosen.sort_by_key(|n| n.to_lowercase());
+            if chosen.is_empty() {
+                self.saved.folder_sites.remove(&key);
+            } else {
+                self.saved.folder_sites.insert(key, chosen);
+            }
+        }
+        let looked: Vec<usize> = (0..self.items.len())
+            .filter(|&i| self.items[i].state == State::Looked)
+            .collect();
+        if chosen_changed_since_lookup(&before, self.saved.folder_sites.get(&self.folder_key()))
+            && !looked.is_empty()
+        {
+            self.sites_dirty = true;
+        }
+        if self.sites_dirty
+            && !looked.is_empty()
+            && ui
+                .add_enabled(
+                    self.can_look_up(),
+                    egui::Button::new("Look Up Everything Again"),
+                )
+                .on_hover_text("Look up the files already looked up, with these sites")
+                .clicked()
+        {
+            self.sites_dirty = false;
+            self.look_up(ctx, looked.into_iter().map(|i| (i, Want::Auto)).collect());
+        }
+        ui.add_space(4.0);
     }
 
     /// Stills from the video to drop into a reverse image search.

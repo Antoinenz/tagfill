@@ -66,8 +66,10 @@ fn bare(stem: &str) -> Vec<String> {
 
 /// Links to try for the ids in a name, most likely first. `context` is the
 /// name with its folders, for words like "TikTok" that hint at the site.
-pub fn guesses(stem: &str, context: &str, audio: bool) -> Vec<Guess> {
-    let hinted = sites::hinted(context);
+/// `only`, when not empty, is the sites the user said the folder's files
+/// came from: only those are tried, and their plain-looking ids too.
+pub fn guesses(stem: &str, context: &str, audio: bool, only: &[&'static Site]) -> Vec<Guess> {
+    let hinted = focus(context, only);
     let mut tokens: Vec<(String, bool)> = bracketed(stem).into_iter().map(|t| (t, true)).collect();
     if let Some(id) = id_in_name(stem) {
         tokens.push((id, true));
@@ -108,7 +110,29 @@ pub fn guesses(stem: &str, context: &str, audio: bool) -> Vec<Guess> {
             }
         }
     }
+    if !only.is_empty() {
+        out.retain(|g| only.iter().any(|s| s.name == g.site));
+    }
     out.truncate(5);
+    out
+}
+
+/// The sites to favour: the user's choice for the folder (those named in the
+/// file's name first), or else the sites the name and folders mention.
+fn focus(context: &str, only: &[&'static Site]) -> Vec<&'static Site> {
+    let named = sites::hinted(context);
+    if only.is_empty() {
+        return named;
+    }
+    let mut out: Vec<&'static Site> = named
+        .into_iter()
+        .filter(|s| only.iter().any(|o| o.name == s.name))
+        .collect();
+    for s in only {
+        if !out.iter().any(|o| o.name == s.name) {
+            out.push(s);
+        }
+    }
     out
 }
 
@@ -123,7 +147,7 @@ pub fn first_url(text: &str) -> Option<String> {
 }
 
 /// The best clue for a file, strongest first.
-pub fn clue(path: &Path, current: &Current) -> Clue {
+pub fn clue(path: &Path, current: &Current, only: &[&'static Site]) -> Clue {
     if let Some(info) = probe::info_json_path(path)
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
@@ -160,7 +184,7 @@ pub fn clue(path: &Path, current: &Current) -> Clue {
     };
     let query = from_tags.unwrap_or_else(|| clean_name(&stem));
     let audio = probe::AUDIO.contains(&probe::ext_of(path).as_str());
-    let guesses = guesses(&stem, &context(path), audio);
+    let guesses = guesses(&stem, &context(path), audio, only);
     if guesses.is_empty() {
         Clue::Search(query)
     } else {
@@ -179,9 +203,10 @@ pub fn context(path: &Path) -> String {
     parts.into_iter().rev().collect::<Vec<_>>().join("/")
 }
 
-/// Sites the file's name or folders mention.
-pub fn hinted_sites(path: &Path) -> Vec<&'static Site> {
-    sites::hinted(&context(path))
+/// The sites to search for this file: the folder's chosen sites, or else
+/// those its name or folders mention.
+pub fn hinted_sites(path: &Path, only: &[&'static Site]) -> Vec<&'static Site> {
+    focus(&context(path), only)
 }
 
 /// A file name made into search words: no brackets with ids or junk, no
@@ -395,7 +420,7 @@ mod tests {
     #[test]
     fn guesses_sites() {
         let sites = |stem: &str, ctx: &str| {
-            guesses(stem, ctx, false)
+            guesses(stem, ctx, false, &[])
                 .into_iter()
                 .map(|g| g.site)
                 .collect::<Vec<_>>()
@@ -426,9 +451,31 @@ mod tests {
             ["Bilibili", "Instagram"]
         );
         assert_eq!(
-            guesses("Mix [76979871]", "dl/a", true)[0].site,
+            guesses("Mix [76979871]", "dl/a", true, &[])[0].site,
             "SoundCloud"
         );
+    }
+
+    #[test]
+    fn folder_sites_restrict_guesses() {
+        let only = |names: &[&str]| -> Vec<&'static Site> {
+            names.iter().map(|n| sites::by_name(n).unwrap()).collect()
+        };
+        let g = |stem: &str, names: &[&str]| {
+            guesses(stem, "dl/a", false, &only(names))
+                .into_iter()
+                .map(|g| g.site)
+                .collect::<Vec<_>>()
+        };
+        // Only the chosen sites, even when another site's shape fits better.
+        assert_eq!(g("Clip [dQw4w9WgXcQ]", &["Instagram"]), ["Instagram"]);
+        assert_eq!(
+            g("Funny [7301234567890123456]", &["Vimeo"]),
+            Vec::<&str>::new()
+        );
+        // Plain ids count once the site is chosen.
+        assert_eq!(g("Thing [abc123x]", &["Reddit"]), ["Reddit"]);
+        assert_eq!(g("35457073", &["AcFun", "Reddit"]), ["AcFun", "Reddit"]);
     }
 
     #[test]
