@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.1] - 2026-12-14
+
+- macOS: the Dock shows Tagfill's own icon instead of a generic one while it runs.
+
 ## [0.2.0] - 2026-12-14
 
 Videos from sites other than YouTube.
