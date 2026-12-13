@@ -16,8 +16,8 @@ Pick a folder of videos or music you downloaded. For each file Tagfill works out
 
 1. an `.info.json` next to the file (from yt-dlp),
 2. a link in the file's tags,
-3. a video id in the file name, from about 30 sites: YouTube (`Title [dQw4w9WgXcQ].mp4`), TikTok and X (the long numbers downloaders put in names, told apart by the date hidden in them), Instagram, Vimeo, Bilibili, Niconico, Twitch, Dailymotion, Facebook, Rumble, VK, Loom and more. Sites with plain-looking ids (Reddit, Streamable, Imgur…) are tried when the file or its folder names the site,
-4. otherwise a search on the file's title or name, scored on title, channel and length: YouTube, SoundCloud for music, and any of about 180 video sites through a web search engine if you set one up (see below).
+3. a video id in the file name, from about 50 sites: YouTube (`Title [dQw4w9WgXcQ].mp4`), TikTok and X (the long numbers downloaders put in names, told apart by the date hidden in them), Instagram, Vimeo, Bilibili, Niconico, Twitch and Kick clips, Dailymotion, Facebook, Weibo, Rutube, Dzen, Youku, Tencent Video, FC2, Rumble, VK, Loom and more. Sites with plain-looking ids (Reddit, AcFun, OK.ru, Globoplay, Naver, Newgrounds, Streamable, Imgur…) are tried when the file or its folder names the site,
+4. otherwise a search on the file's title or name, scored on title, channel and length: YouTube, SoundCloud for music, and any of about 210 video sites through a web search engine if you set one up (see below).
 
 It then shows what it found next to what the file already has. Sure matches are ticked; less sure ones wait for you to check, pick another result, search again or paste the right link. When you press **Write**, the ticked changes go into the files:
 

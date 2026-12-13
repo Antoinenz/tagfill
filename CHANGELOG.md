@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] - 2026-12-14
+
+More sites, from Wikipedia's lists of video platforms and most-visited websites.
+
+- Ids in file names from about 20 more sites, including Rutube, Dzen, Xiaohongshu, FC2, Youku, Tencent Video, Weibo, Kick clips, AcFun, Aparat, OK.ru, LinkedIn, Naver TV, Globoplay, Newgrounds and several adult sites.
+- Web search keeps results from about 210 video sites, up from 180.
+
 ## [0.2.1] - 2026-12-14
 
 - macOS: the Dock shows Tagfill's own icon instead of a generic one while it runs.
