@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.0] - 2026-12-14
+
+Videos from sites other than YouTube.
+
+- Recognises video ids from about 30 sites in file names, including TikTok, X, Instagram, Vimeo, Bilibili, Niconico, Twitch, Dailymotion, Facebook, Rumble, VK and Loom, and the names TikTok and Instagram downloaders give files. A site named in the file or folder name is tried first.
+- Searches SoundCloud as well as YouTube for music, and any of about 180 video sites through Brave Search or your own SearXNG server.
+- Cookies from your browser, for sites that only show videos to signed-in users.
+- Search by picture: grabs stills from a video to paste into Google Lens, Bing, Yandex or TinEye.
+- Search words leave out ids and downloader names like `ssstik.io`.
+
 ## [0.1.0] - 2026-12-14
 
 First release: online videos.

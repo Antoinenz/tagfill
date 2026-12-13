@@ -16,8 +16,8 @@ Pick a folder of videos or music you downloaded. For each file Tagfill works out
 
 1. an `.info.json` next to the file (from yt-dlp),
 2. a link in the file's tags,
-3. a YouTube id in the file name (`Title [dQw4w9WgXcQ].mp4`),
-4. otherwise a search on the file's title or name, scored on title, channel and length.
+3. a video id in the file name, from about 30 sites: YouTube (`Title [dQw4w9WgXcQ].mp4`), TikTok and X (the long numbers downloaders put in names, told apart by the date hidden in them), Instagram, Vimeo, Bilibili, Niconico, Twitch, Dailymotion, Facebook, Rumble, VK, Loom and more. Sites with plain-looking ids (Reddit, Streamable, Imgur…) are tried when the file or its folder names the site,
+4. otherwise a search on the file's title or name, scored on title, channel and length: YouTube, SoundCloud for music, and any of about 180 video sites through a web search engine if you set one up (see below).
 
 It then shows what it found next to what the file already has. Sure matches are ticked; less sure ones wait for you to check, pick another result, search again or paste the right link. When you press **Write**, the ticked changes go into the files:
 
@@ -25,6 +25,17 @@ It then shows what it found next to what the file already has. Sure matches are 
 - **Cover**: the video's thumbnail, cropped square for music if you like. It is embedded in MP4, M4A, MOV, MP3, FLAC and MKV, and saved as `name.jpg` next to WebM, Opus and Ogg files.
 - **Chapters**: the video's chapters, optionally with [SponsorBlock](https://sponsor.ajay.app) segments marked as their own chapters.
 - **`.info.json`**: everything yt-dlp knows, including the most-replayed heatmap, next to the file. Tagsort and many players read it.
+
+### Finding videos from other sites
+
+Free search engines block programs, so searching sites other than YouTube and SoundCloud needs a web search engine, set under **Finding videos**:
+
+- **Brave Search**: get a free API key at [api-dashboard.search.brave.com](https://api-dashboard.search.brave.com/) and paste it in.
+- **SearXNG**: the address of your own [SearXNG](https://docs.searxng.org) server, with `json` added to `search.formats` in its `settings.yml`.
+
+Results are kept only when they are on a known video site. Instagram, Reddit and some X and Facebook posts only show to signed-in users: choose your browser under **Cookies from** and yt-dlp borrows its cookies to look them up as you.
+
+When a file has no clue at all, **Search by picture** grabs four stills from the video. Click one to copy it, open Google Lens, Bing, Yandex or TinEye from the buttons there, paste it in, and paste the link you find back into Tagfill. (No reverse image search has a free API, so this part is by hand.)
 
 Files are rewritten with ffmpeg, which copies the audio and video as they are (never re-encoded). By default the original is kept as a hidden file until your next write, so **Undo Last Write** puts everything back. Modified dates are kept too.
 
