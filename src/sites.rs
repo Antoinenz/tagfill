@@ -34,6 +34,12 @@ fn digits(s: &str, min: usize, max: usize) -> bool {
     (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -225,7 +231,7 @@ pub static SITES: &[Site] = &[
         name: "Loom",
         hints: &["loom"],
         domain: "loom.com",
-        shape: Shape::Distinct,
+        shape: Shape::Bracketed,
         is_id: |s| {
             s.len() == 32
                 && s.bytes()
@@ -328,6 +334,225 @@ pub static SITES: &[Site] = &[
         shape: Shape::HintOnly,
         is_id: |_| false,
         url: |_| String::new(),
+    },
+    Site {
+        name: "Rutube",
+        hints: &["rutube"],
+        domain: "rutube.ru",
+        shape: Shape::Bracketed,
+        is_id: |s| lower_hex(s, 32),
+        url: |id| format!("https://rutube.ru/video/{id}/"),
+    },
+    Site {
+        name: "Dzen",
+        hints: &["dzen", "дзен"],
+        domain: "dzen.ru",
+        shape: Shape::Bracketed,
+        is_id: |s| lower_hex(s, 24),
+        url: |id| format!("https://dzen.ru/video/watch/{id}"),
+    },
+    Site {
+        name: "Xiaohongshu",
+        hints: &["xiaohongshu", "rednote", "小红书", "xhs"],
+        domain: "xiaohongshu.com",
+        shape: Shape::Bracketed,
+        is_id: |s| lower_hex(s, 24),
+        url: |id| format!("https://www.xiaohongshu.com/explore/{id}"),
+    },
+    Site {
+        name: "FC2",
+        hints: &["fc2"],
+        domain: "fc2.com",
+        shape: Shape::Distinct,
+        // A date, then eight letters and digits: 20121103kUan1KHs.
+        is_id: |s| {
+            s.len() == 16
+                && (s.starts_with("19") || s.starts_with("20"))
+                && digits(&s[..8], 8, 8)
+                && charset(&s[8..], b"")
+                && s[8..].bytes().any(|b| b.is_ascii_alphabetic())
+        },
+        url: |id| format!("https://video.fc2.com/content/{id}"),
+    },
+    Site {
+        name: "Youku",
+        hints: &["youku", "优酷", "tudou"],
+        domain: "youku.com",
+        shape: Shape::Bracketed,
+        // Base64 of a number: XNjA1NzA2Njgw.
+        is_id: |s| {
+            (12..=16).contains(&s.len())
+                && s.starts_with('X')
+                && matches!(s.as_bytes()[1], b'M' | b'N' | b'O' | b'T' | b'z')
+                && charset(s, b"=")
+        },
+        url: |id| format!("https://v.youku.com/v_show/id_{id}.html"),
+    },
+    Site {
+        name: "Tencent Video",
+        hints: &["tencent", "qq", "腾讯"],
+        domain: "v.qq.com",
+        shape: Shape::Bracketed,
+        is_id: |s| {
+            s.len() == 11
+                && s.as_bytes()[0].is_ascii_lowercase()
+                && lower_alnum(s, 11, 11)
+                && mixed(s)
+        },
+        url: |id| format!("https://v.qq.com/x/page/{id}.html"),
+    },
+    Site {
+        name: "Weibo",
+        hints: &["weibo", "微博"],
+        domain: "weibo.com",
+        shape: Shape::Bracketed,
+        is_id: |s| digits(s, 16, 16),
+        url: |id| format!("https://m.weibo.cn/status/{id}"),
+    },
+    Site {
+        name: "Kick clip",
+        hints: &["kick"],
+        domain: "kick.com",
+        shape: Shape::Distinct,
+        is_id: |s| s.len() == 31 && s.starts_with("clip_") && charset(&s[5..], b""),
+        url: |id| format!("https://kick.com/_/clips/{id}"),
+    },
+    Site {
+        name: "AcFun",
+        hints: &["acfun"],
+        domain: "acfun.cn",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s.strip_prefix("ac").unwrap_or(s), 5, 10),
+        url: |id| {
+            format!(
+                "https://www.acfun.cn/v/ac{}",
+                id.strip_prefix("ac").unwrap_or(id)
+            )
+        },
+    },
+    Site {
+        name: "Aparat",
+        hints: &["aparat"],
+        domain: "aparat.com",
+        shape: Shape::HintOnly,
+        is_id: |s| (5..=7).contains(&s.len()) && charset(s, b""),
+        url: |id| format!("https://www.aparat.com/v/{id}"),
+    },
+    Site {
+        name: "OK.ru",
+        hints: &["ok.ru", "odnoklassniki", "одноклассники"],
+        domain: "ok.ru",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 9, 16),
+        url: |id| format!("https://ok.ru/video/{id}"),
+    },
+    Site {
+        name: "LinkedIn",
+        hints: &["linkedin"],
+        domain: "linkedin.com",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 18, 20),
+        url: |id| format!("https://www.linkedin.com/feed/update/urn:li:activity:{id}/"),
+    },
+    Site {
+        name: "Naver TV",
+        hints: &["naver", "네이버"],
+        domain: "naver.com",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 4, 10),
+        url: |id| format!("https://tv.naver.com/v/{id}"),
+    },
+    Site {
+        name: "Globoplay",
+        hints: &["globoplay", "globo"],
+        domain: "globo.com",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 6, 9),
+        url: |id| format!("https://globoplay.globo.com/v/{id}/"),
+    },
+    Site {
+        name: "Newgrounds",
+        hints: &["newgrounds"],
+        domain: "newgrounds.com",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 3, 8),
+        url: |id| format!("https://www.newgrounds.com/portal/view/{id}"),
+    },
+    Site {
+        name: "Pornhub",
+        hints: &["pornhub"],
+        domain: "pornhub.com",
+        shape: Shape::Bracketed,
+        is_id: |s| {
+            s.starts_with("ph")
+                && (12..=16).contains(&s.len())
+                && s[2..]
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        },
+        url: |id| format!("https://www.pornhub.com/view_video.php?viewkey={id}"),
+    },
+    Site {
+        name: "XVideos",
+        hints: &["xvideos"],
+        domain: "xvideos.com",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 5, 10) || lower_alnum(s, 8, 12),
+        url: |id| {
+            if id.bytes().all(|b| b.is_ascii_digit()) {
+                format!("https://www.xvideos.com/video{id}/")
+            } else {
+                format!("https://www.xvideos.com/video.{id}/")
+            }
+        },
+    },
+    Site {
+        name: "XNXX",
+        hints: &["xnxx"],
+        domain: "xnxx.com",
+        shape: Shape::HintOnly,
+        is_id: |s| lower_alnum(s, 5, 9),
+        url: |id| format!("https://www.xnxx.com/video-{id}/"),
+    },
+    Site {
+        name: "xHamster",
+        hints: &["xhamster"],
+        domain: "xhamster.com",
+        shape: Shape::HintOnly,
+        is_id: |s| (5..=12).contains(&s.len()) && charset(s, b""),
+        url: |id| format!("https://xhamster.com/videos/x-{id}"),
+    },
+    Site {
+        name: "RedTube",
+        hints: &["redtube"],
+        domain: "redtube.com",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 5, 10),
+        url: |id| format!("https://www.redtube.com/{id}"),
+    },
+    Site {
+        name: "YouPorn",
+        hints: &["youporn"],
+        domain: "youporn.com",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 5, 10),
+        url: |id| format!("https://www.youporn.com/watch/{id}/"),
+    },
+    Site {
+        name: "Eporner",
+        hints: &["eporner"],
+        domain: "eporner.com",
+        shape: Shape::HintOnly,
+        is_id: |s| s.len() == 11 && charset(s, b""),
+        url: |id| format!("https://www.eporner.com/video-{id}/"),
+    },
+    Site {
+        name: "ManyVids",
+        hints: &["manyvids"],
+        domain: "manyvids.com",
+        shape: Shape::HintOnly,
+        is_id: |s| digits(s, 4, 10),
+        url: |id| format!("https://www.manyvids.com/Video/{id}/"),
     },
     Site {
         name: "Snapchat",
@@ -556,6 +781,35 @@ pub static VIDEO_DOMAINS: &[&str] = &[
     "peertube.tv",
     "framatube.org",
     "tilvids.com",
+    // From Wikipedia's lists of video platforms and most-visited sites
+    "56.com",
+    "aparat.com",
+    "fc2.com",
+    "younow.com",
+    "wetv.vip",
+    "commons.wikimedia.org",
+    "vhx.tv",
+    "globo.com",
+    "mail.ru",
+    "vk.ru",
+    "t.me",
+    "yahoo.co.jp",
+    "yandex.ru",
+    "yandex.com",
+    "myspace.com",
+    "pornhub.com",
+    "redtube.com",
+    "youporn.com",
+    "xvideos.com",
+    "xnxx.com",
+    "xhamster.com",
+    "eporner.com",
+    "manyvids.com",
+    "bongacams.com",
+    "cam4.com",
+    "camsoda.com",
+    "chaturbate.com",
+    "stripchat.com",
 ];
 
 /// True when a link is on a site in [`VIDEO_DOMAINS`].
@@ -613,6 +867,20 @@ mod tests {
         assert!(!(site("Dailymotion").is_id)("xxxxxxx"));
         assert!((site("VK").is_id)("-12345_456789"));
         assert!(!(site("Niconico").is_id)("something"));
+        assert!((site("Rutube").is_id)("3eac3b4561676c17df9132a9a1e62e3e"));
+        assert!((site("Dzen").is_id)("6295ac3a6c7a4c5e5f0b4c0d"));
+        assert!((site("FC2").is_id)("20121103kUan1KHs"));
+        assert!(!(site("FC2").is_id)("2012110312345678"));
+        assert!((site("Youku").is_id)("XNjA1NzA2Njgw"));
+        assert!((site("Tencent Video").is_id)("q326831cny0"));
+        assert!((site("Weibo").is_id)("4910815147462302"));
+        assert!((site("Kick clip").is_id)("clip_01GYXVB5Y8PWAPWCWMSBCFB05X"));
+        assert!((site("AcFun").is_id)("ac35457073"));
+        assert!((site("Pornhub").is_id)("ph5a9634c9a827e"));
+        assert_eq!(
+            (site("XVideos").url)("65982001"),
+            "https://www.xvideos.com/video65982001/"
+        );
     }
 
     #[test]
@@ -630,6 +898,11 @@ mod tests {
         assert!(is_video_link("https://m.youtube.com/watch?v=x"));
         assert!(is_video_link("https://player.vimeo.com/video/1"));
         assert!(!is_video_link("https://en.wikipedia.org/wiki/Video"));
-        assert!(VIDEO_DOMAINS.len() >= 100);
+        assert!(is_video_link("https://globoplay.globo.com/v/3607726/"));
+        assert!(VIDEO_DOMAINS.len() >= 200);
+        let mut d = VIDEO_DOMAINS.to_vec();
+        d.sort();
+        d.dedup();
+        assert_eq!(d.len(), VIDEO_DOMAINS.len(), "a domain is listed twice");
     }
 }
