@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.0] - 2026-12-14
+
+- **Files in this folder came from**: pick the sites a folder's files are from, and every lookup in that folder only tries ids from them and searches them (one web search per site). Plain-looking ids count once a site is picked. Remembered per folder, with a button to look everything up again.
+
 ## [0.3.0] - 2026-12-14
 
 More sites, from Wikipedia's lists of video platforms and most-visited websites.
