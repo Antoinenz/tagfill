@@ -4,43 +4,112 @@
 use std::path::Path;
 
 use crate::probe::{self, Current};
+use crate::sites::{self, Shape, Site, is_yt_id};
 
 /// Where to look a file up.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clue {
-    /// A link or id that names the video exactly.
+    /// A link that names the video exactly.
     Url { url: String, via: &'static str },
+    /// Ids in the name that might be from these sites: tried in order, and
+    /// if none works, the words are searched for.
+    Guesses { guesses: Vec<Guess>, query: String },
     /// Words to search for.
     Search(String),
 }
 
-pub fn yt_url(id: &str) -> String {
-    format!("https://www.youtube.com/watch?v={id}")
+/// A link made from an id in the file name, on a site it might be from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Guess {
+    pub site: &'static str,
+    pub url: String,
 }
 
-fn is_yt_id(s: &str) -> bool {
-    s.len() == 11
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        // Plain words of 11 letters are not ids; real ids nearly always mix.
-        && s.bytes().any(|b| b.is_ascii_digit() || b == b'-' || b == b'_' || b.is_ascii_uppercase())
-        && s.bytes().any(|b| b.is_ascii_lowercase())
-}
-
-/// The YouTube id yt-dlp puts in its default file names: `Title [id].ext`.
+/// The YouTube id yt-dlp puts in its file names: `Title [id].ext`, or the
+/// old default `Title-id.ext`.
 pub fn id_in_name(stem: &str) -> Option<String> {
+    let mut found = bracketed(stem).into_iter().rfind(|t| is_yt_id(t));
+    if found.is_none() && stem.len() > 12 && stem.is_char_boundary(stem.len() - 11) {
+        let (head, tail) = stem.split_at(stem.len() - 11);
+        if head.ends_with('-') && is_yt_id(tail) {
+            found = Some(tail.to_string());
+        }
+    }
+    found
+}
+
+/// Everything in `[brackets]`.
+fn bracketed(stem: &str) -> Vec<String> {
+    let mut out = Vec::new();
     let mut rest = stem;
-    let mut found = None;
     while let Some(open) = rest.find('[') {
         let after = &rest[open + 1..];
         let Some(close) = after.find(']') else { break };
-        let inner = &after[..close];
-        if is_yt_id(inner) {
-            found = Some(inner.to_string());
-        }
+        out.push(after[..close].trim().to_string());
         rest = &after[close + 1..];
     }
-    found
+    out
+}
+
+/// Loose words of the name that could be ids.
+fn bare(stem: &str) -> Vec<String> {
+    stem.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .flat_map(|w| {
+            // "snaptik_7301…" and "Title-7301…": try the pieces too.
+            let mut v = vec![w.to_string()];
+            v.extend(w.split(['_', '-']).map(String::from));
+            v
+        })
+        .filter(|w| w.len() >= 3)
+        .collect()
+}
+
+/// Links to try for the ids in a name, most likely first. `context` is the
+/// name with its folders, for words like "TikTok" that hint at the site.
+pub fn guesses(stem: &str, context: &str, audio: bool) -> Vec<Guess> {
+    let hinted = sites::hinted(context);
+    let mut tokens: Vec<(String, bool)> = bracketed(stem).into_iter().map(|t| (t, true)).collect();
+    if let Some(id) = id_in_name(stem) {
+        tokens.push((id, true));
+    }
+    tokens.extend(bare(stem).into_iter().map(|t| (t, false)));
+
+    let mut out: Vec<Guess> = Vec::new();
+    let mut push = |site: &Site, id: &str| {
+        let url = (site.url)(id);
+        if !url.is_empty() && !out.iter().any(|g| g.url == url) {
+            out.push(Guess {
+                site: site.name,
+                url,
+            });
+        }
+    };
+    // Sites the name or folder mentions come first, whatever the id's shape.
+    for site in &hinted {
+        for (t, _) in &tokens {
+            if (site.is_id)(t) {
+                push(site, t);
+            }
+        }
+    }
+    // Distinctive shapes first; a bare number on a music file is more
+    // likely SoundCloud than Vimeo.
+    let mut order: Vec<&Site> = sites::SITES.iter().collect();
+    order.sort_by_key(|s| (s.shape, !(audio && s.name == "SoundCloud")));
+    for (t, in_brackets) in &tokens {
+        for site in &order {
+            let ok = match site.shape {
+                Shape::Distinct => true,
+                Shape::Bracketed => *in_brackets,
+                Shape::HintOnly => false,
+            };
+            if ok && (site.is_id)(t) {
+                push(site, t);
+            }
+        }
+    }
+    out.truncate(5);
+    out
 }
 
 /// The first http(s) link in some text.
@@ -79,12 +148,6 @@ pub fn clue(path: &Path, current: &Current) -> Clue {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if let Some(id) = id_in_name(&stem) {
-        return Clue::Url {
-            url: yt_url(&id),
-            via: "id in file name",
-        };
-    }
     let from_tags = match (
         current.tag(&["artist", "album_artist"]),
         current.tag(&["title"]),
@@ -95,7 +158,30 @@ pub fn clue(path: &Path, current: &Current) -> Clue {
         (_, Some(t)) => Some(t.to_string()),
         _ => None,
     };
-    Clue::Search(from_tags.unwrap_or_else(|| clean_name(&stem)))
+    let query = from_tags.unwrap_or_else(|| clean_name(&stem));
+    let audio = probe::AUDIO.contains(&probe::ext_of(path).as_str());
+    let guesses = guesses(&stem, &context(path), audio);
+    if guesses.is_empty() {
+        Clue::Search(query)
+    } else {
+        Clue::Guesses { guesses, query }
+    }
+}
+
+/// The file's name with its two parent folders: "TikTok/saved/clip.mp4".
+pub fn context(path: &Path) -> String {
+    let parts: Vec<String> = path
+        .components()
+        .rev()
+        .take(3)
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    parts.into_iter().rev().collect::<Vec<_>>().join("/")
+}
+
+/// Sites the file's name or folders mention.
+pub fn hinted_sites(path: &Path) -> Vec<&'static Site> {
+    sites::hinted(&context(path))
 }
 
 /// A file name made into search words: no brackets with ids or junk, no
@@ -116,6 +202,7 @@ pub fn clean_name(stem: &str) -> String {
                 let g = group.trim();
                 let lower = g.to_lowercase();
                 if !is_yt_id(g)
+                    && !looks_like_id(g)
                     && !g.chars().all(|c| c.is_ascii_digit())
                     && ![
                         "official", "lyric", "audio", "video", "hd", "4k", "1080p", "720p",
@@ -133,7 +220,53 @@ pub fn clean_name(stem: &str) -> String {
             _ => out.push(c),
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    if let Some(id) = id_in_name(stem)
+        && let Some(cut) = out.trim_end().strip_suffix(&id)
+    {
+        out = cut.trim_end_matches(['-', ' ']).to_string();
+    }
+    out.split_whitespace()
+        .filter(|w| {
+            let l = w.to_lowercase();
+            !looks_like_id(w)
+                && !(w.len() >= 6 && w.chars().all(|c| c.is_ascii_digit()))
+                && !JUNK.contains(&l.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Downloader and site names that end up in file names but not in titles.
+const JUNK: &[&str] = &[
+    "snaptik",
+    "ssstik",
+    "musicaldown",
+    "tikmate",
+    "savetik",
+    "tiktokio",
+    "snapinsta",
+    "igram",
+    "savefrom",
+    "y2mate",
+    "yt1s",
+    "ytmp3",
+    "ssyoutube",
+    "io",
+    "com",
+    "tiktok",
+    "twitter",
+    "instagram",
+    "reddit",
+    "facebook",
+    "download",
+    "downloaded",
+];
+
+/// True for words shaped like an id from a site with a distinctive id.
+fn looks_like_id(w: &str) -> bool {
+    sites::SITES
+        .iter()
+        .any(|s| s.shape == Shape::Distinct && (s.is_id)(w))
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -236,6 +369,10 @@ mod tests {
             Some("dQw4w9WgXcQ")
         );
         assert_eq!(id_in_name("Some song [Remastered]"), None);
+        assert_eq!(
+            id_in_name("Old template-dQw4w9WgXcQ").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
         assert_eq!(id_in_name("no brackets"), None);
     }
 
@@ -250,6 +387,48 @@ mod tests {
             "Song feat. Someone"
         );
         assert_eq!(clean_name("01. Track name"), "01 Track name");
+        assert_eq!(clean_name("snaptik_7301234567890123456"), "");
+        assert_eq!(clean_name("Funny cat [7301234567890123456]"), "Funny cat");
+        assert_eq!(clean_name("Some talk-dQw4w9WgXcQ"), "Some talk");
+    }
+
+    #[test]
+    fn guesses_sites() {
+        let sites = |stem: &str, ctx: &str| {
+            guesses(stem, ctx, false)
+                .into_iter()
+                .map(|g| g.site)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sites("Funny cat [7301234567890123456]", "x/Funny cat"),
+            ["TikTok", "Douyin"]
+        );
+        assert_eq!(
+            sites("ssstik.io_7301234567890123456", "dl/a"),
+            ["TikTok", "Douyin"]
+        );
+        assert_eq!(sites("clip [1577855540407197696]", "dl/a"), ["X"]);
+        assert_eq!(sites("Song [dQw4w9WgXcQ]", "dl/a")[0], "YouTube");
+        // An 11-letter id could be Instagram's too; YouTube is tried first.
+        assert_eq!(
+            sites("Clip [dQw4w9WgXcQ]", "dl/a"),
+            ["YouTube", "Instagram"]
+        );
+        assert_eq!(sites("Reel [dQw4w9WgXcQ]", "Instagram/a")[0], "Instagram");
+        assert_eq!(sites("Talk [76979871]", "dl/a"), ["Vimeo", "SoundCloud"]);
+        assert_eq!(sites("Mix [76979871]", "dl/a").len(), 2);
+        assert_eq!(sites("Thing [abc123x]", "Reddit/a"), ["Reddit"]);
+        assert_eq!(sites("Thing [abc123x]", "dl/a"), Vec::<&str>::new());
+        assert_eq!(sites("Plain name", "dl/a"), Vec::<&str>::new());
+        assert_eq!(
+            sites("Video [BV13x41117TL]", "dl/a"),
+            ["Bilibili", "Instagram"]
+        );
+        assert_eq!(
+            guesses("Mix [76979871]", "dl/a", true)[0].site,
+            "SoundCloud"
+        );
     }
 
     #[test]

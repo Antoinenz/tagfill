@@ -20,8 +20,16 @@ fn agent() -> &'static ureq::Agent {
 
 /// GETs a URL. Returns the HTTP status and up to `limit` bytes of the body.
 pub fn get(url: &str, limit: u64) -> Result<(u16, Vec<u8>), String> {
-    let resp = agent()
-        .get(url)
+    get_with(url, &[], limit)
+}
+
+/// [`get`] with extra request headers.
+pub fn get_with(url: &str, headers: &[(&str, &str)], limit: u64) -> Result<(u16, Vec<u8>), String> {
+    let mut req = agent().get(url);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = req
         .call()
         .map_err(|e| format!("could not reach {}: {e}", host(url)))?;
     let status = resp.status().as_u16();
@@ -46,7 +54,7 @@ pub fn get_text(url: &str) -> Result<String, String> {
     get_bytes(url, 4 << 20).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-fn host(url: &str) -> &str {
+pub fn host(url: &str) -> &str {
     url.split("://")
         .nth(1)
         .and_then(|r| r.split('/').next())

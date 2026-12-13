@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::fetch::{self, Cover, Hit, Info, Segment};
 use crate::identify::{self, Clue};
 use crate::probe::{self, Current};
+use crate::websearch::{self, WebSearch};
 
 #[derive(Clone, Debug)]
 pub enum Want {
@@ -19,11 +20,14 @@ pub enum Want {
     Search(String),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Options {
     pub covers: bool,
     pub square_audio_covers: bool,
     pub sponsorblock: bool,
+    pub web: WebSearch,
+    /// True when yt-dlp borrows a browser's cookies.
+    pub cookies: bool,
 }
 
 pub struct Found {
@@ -52,7 +56,7 @@ pub fn look_up(
     path: &Path,
     current: &Current,
     want: &Want,
-    opts: Options,
+    opts: &Options,
 ) -> Outcome {
     let clue = match want {
         Want::Auto => identify::clue(path, current),
@@ -68,74 +72,59 @@ pub fn look_up(
         found: None,
         error: None,
     };
-    let (url, via, score_hint) = match clue {
-        Clue::Url { url, via } => (url, via.to_string(), None),
+    let mut failures: Vec<String> = Vec::new();
+    let resolved: Option<(Info, Value, String, f32)> = match clue {
+        Clue::Url { url, via } => match fetch::info(ytdlp, &url) {
+            Ok((info, raw)) => {
+                let s = identify::exact_score(current.duration, info.duration);
+                Some((info, raw, via.to_string(), s))
+            }
+            // An .info.json from the download still has everything, offline.
+            Err(e) => match local_info(path).filter(|_| via == "info.json") {
+                Some((info, raw)) => Some((info, raw, via.to_string(), 1.0)),
+                None => {
+                    out.error = Some(explain(&e, opts));
+                    return out;
+                }
+            },
+        },
+        Clue::Guesses { guesses, query } => {
+            let mut best: Option<(Info, Value, String, f32)> = None;
+            for g in &guesses {
+                match fetch::info(ytdlp, &g.url) {
+                    Ok((info, raw)) => {
+                        let s = identify::exact_score(current.duration, info.duration);
+                        if best.as_ref().is_none_or(|b| s > b.3) {
+                            best = Some((info, raw, format!("{} id in file name", g.site), s));
+                        }
+                        if s >= 0.9 {
+                            break;
+                        }
+                    }
+                    Err(e) => failures.push(format!("{}: {e}", g.site)),
+                }
+            }
+            match best {
+                Some(b) => Some(b),
+                None => {
+                    out.query = query.clone();
+                    search_and_pick(ytdlp, path, current, &query, opts, &mut out, &mut failures)
+                }
+            }
+        }
         Clue::Search(q) => {
             out.query = q.clone();
-            if q.trim().is_empty() {
-                out.error = Some("Nothing to search for".into());
-                return out;
-            }
-            match fetch::search(ytdlp, &q, 6) {
-                Ok(hits) => {
-                    let mut scored: Vec<(Hit, f32)> = hits
-                        .into_iter()
-                        .map(|h| {
-                            let s = identify::score(
-                                &q,
-                                &h.title,
-                                h.channel.as_deref(),
-                                current.duration,
-                                h.duration,
-                            );
-                            (h, s)
-                        })
-                        .collect();
-                    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-                    out.hits = scored;
-                }
-                Err(e) => {
-                    out.error = Some(e);
-                    return out;
-                }
-            }
-            match out.hits.first() {
-                Some((h, s)) if *s >= MIN_SCORE => (h.url.clone(), "search".to_string(), Some(*s)),
-                Some(_) => {
-                    out.error = Some("No close match; pick one below or search again".into());
-                    return out;
-                }
-                None => {
-                    out.error = Some("Nothing found".into());
-                    return out;
-                }
-            }
+            search_and_pick(ytdlp, path, current, &q, opts, &mut out, &mut failures)
         }
     };
-
-    let (info, raw) = match fetch::info(ytdlp, &url) {
-        Ok(x) => x,
-        Err(e) => {
-            // An .info.json from the download still has everything, offline.
-            match local_info(path).filter(|_| via == "info.json") {
-                Some(x) => x,
-                None => {
-                    out.error = Some(e);
-                    return out;
-                }
-            }
+    let Some((info, raw, via, score)) = resolved else {
+        if out.error.is_none() {
+            out.error = Some(match failures.first() {
+                Some(f) => explain(f, opts),
+                None => "Nothing found".into(),
+            });
         }
-    };
-    let score = match score_hint {
-        // Now the real title, channel and length are known, score once more.
-        Some(_) => identify::score(
-            &out.query,
-            info.title.as_deref().unwrap_or_default(),
-            info.uploader(),
-            current.duration,
-            info.duration,
-        ),
-        None => identify::exact_score(current.duration, info.duration),
+        return out;
     };
 
     let audio = probe::AUDIO.contains(&probe::ext_of(path).as_str());
@@ -165,6 +154,148 @@ pub fn look_up(
     out
 }
 
+/// Searches every place that can be searched for this file, best first.
+fn search_all(
+    ytdlp: &Path,
+    path: &Path,
+    current: &Current,
+    q: &str,
+    opts: &Options,
+    failures: &mut Vec<String>,
+) -> Vec<(Hit, f32)> {
+    let hinted = identify::hinted_sites(path);
+    let named = |n: &str| hinted.iter().any(|s| s.name == n);
+    let audio = probe::AUDIO.contains(&probe::ext_of(path).as_str());
+    let mut hits: Vec<Hit> = Vec::new();
+    let mut add = |r: Result<Vec<Hit>, String>, failures: &mut Vec<String>| match r {
+        Ok(h) => hits.extend(h),
+        Err(e) => failures.push(e),
+    };
+    // A file whose name or folder names another site is not searched on YouTube.
+    let elsewhere = hinted.iter().any(|s| s.name != "YouTube");
+    if !elsewhere || named("YouTube") {
+        add(fetch::search(ytdlp, q, 6), failures);
+    }
+    if audio || named("SoundCloud") {
+        add(
+            fetch::site_search(ytdlp, "scsearch", "SoundCloud", q, 4),
+            failures,
+        );
+    }
+    if opts.web.ready() {
+        let site = hinted
+            .iter()
+            .find(|s| !matches!(s.name, "YouTube" | "SoundCloud"))
+            .map(|s| s.domain);
+        add(websearch::search(&opts.web, q, site), failures);
+    } else if elsewhere && !named("YouTube") && !named("SoundCloud") {
+        let names: Vec<&str> = hinted.iter().map(|s| s.name).collect();
+        failures.push(format!(
+            "{} can't be searched without a web search engine: set one up under Finding videos, or paste the link",
+            names.join(" and ")
+        ));
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut scored: Vec<(Hit, f32)> = hits
+        .into_iter()
+        .filter(|h| {
+            let new = !seen.contains(&h.url);
+            seen.push(h.url.clone());
+            new
+        })
+        .map(|h| {
+            let s = identify::score(
+                q,
+                &h.title,
+                h.channel.as_deref(),
+                current.duration,
+                h.duration,
+            );
+            (h, s)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    scored.truncate(10);
+    scored
+}
+
+/// Searches, then fetches the best hits until one works.
+fn search_and_pick(
+    ytdlp: &Path,
+    path: &Path,
+    current: &Current,
+    q: &str,
+    opts: &Options,
+    out: &mut Outcome,
+    failures: &mut Vec<String>,
+) -> Option<(Info, Value, String, f32)> {
+    if q.trim().is_empty() {
+        out.error = Some(match failures.first() {
+            Some(f) => explain(f, opts),
+            None => "Nothing to search for: paste the video's link below".into(),
+        });
+        return None;
+    }
+    out.hits = search_all(ytdlp, path, current, q, opts, failures);
+    if out.hits.is_empty() {
+        out.error = Some(match failures.last() {
+            Some(f) => explain(f, opts),
+            None => "Nothing found".into(),
+        });
+        return None;
+    }
+    let good: Vec<Hit> = out
+        .hits
+        .iter()
+        .filter(|(_, s)| *s >= MIN_SCORE)
+        .take(3)
+        .map(|(h, _)| h.clone())
+        .collect();
+    if good.is_empty() {
+        out.error = Some("No close match; pick one below or search again".into());
+        return None;
+    }
+    for h in good {
+        match fetch::info(ytdlp, &h.url) {
+            Ok((info, raw)) => {
+                // Now the real title, channel and length are known, score once more.
+                let s = identify::score(
+                    q,
+                    info.title.as_deref().unwrap_or_default(),
+                    info.uploader(),
+                    current.duration,
+                    info.duration,
+                );
+                let via = match h.site {
+                    Some(site) if site != "YouTube" => format!("search ({site})"),
+                    _ => "search".to_string(),
+                };
+                return Some((info, raw, via, s));
+            }
+            Err(e) => failures.push(e),
+        }
+    }
+    out.error = Some(explain(
+        failures
+            .last()
+            .map(String::as_str)
+            .unwrap_or("Nothing found"),
+        opts,
+    ));
+    None
+}
+
+/// yt-dlp's error, with what to do about logins.
+fn explain(err: &str, opts: &Options) -> String {
+    if fetch::needs_login(err) && !opts.cookies {
+        format!(
+            "{err}. This site wants you signed in: choose your browser under Cookies, then look it up again."
+        )
+    } else {
+        err.to_string()
+    }
+}
+
 fn local_info(path: &Path) -> Option<(Info, Value)> {
     let v: Value =
         serde_json::from_slice(&std::fs::read(probe::info_json_path(path)?).ok()?).ok()?;
@@ -184,6 +315,8 @@ mod live {
             covers: true,
             square_audio_covers: true,
             sponsorblock: true,
+            web: WebSearch::default(),
+            cookies: false,
         };
         let current = Current {
             duration: Some(213.0),
@@ -194,7 +327,7 @@ mod live {
             Path::new("/nowhere/Never Gonna Give You Up [dQw4w9WgXcQ].mp4"),
             &current,
             &Want::Auto,
-            opts,
+            &opts,
         );
         let f = by_id.found.expect("found by id");
         println!(
@@ -207,7 +340,7 @@ mod live {
             f.cover,
             f.segments.len()
         );
-        assert_eq!(f.via, "id in file name");
+        assert_eq!(f.via, "YouTube id in file name");
         assert!(f.score > 0.9);
 
         let by_search = look_up(
@@ -215,7 +348,7 @@ mod live {
             Path::new("/nowhere/rick_astley-never_gonna_give_you_up.m4a"),
             &current,
             &Want::Auto,
-            opts,
+            &opts,
         );
         println!("search for {:?}:", by_search.query);
         for (h, s) in &by_search.hits {
@@ -235,5 +368,43 @@ mod live {
             f.cover
         );
         assert!(f.cover.as_ref().is_some_and(|c| c.width == c.height));
+    }
+
+    /// Ids from other sites in file names: `cargo test -- --ignored live_other_sites --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_other_sites() {
+        let ytdlp = crate::tools::find("yt-dlp").expect("yt-dlp");
+        let opts = Options {
+            covers: false,
+            square_audio_covers: false,
+            sponsorblock: false,
+            web: WebSearch::default(),
+            cookies: false,
+        };
+        for (name, len, site) in [
+            ("/dl/Tag a friend [6742501081818877190].mp4", 27.0, "TikTok"),
+            ("/dl/ssstik.io_6742501081818877190.mp4", 27.0, "TikTok"),
+            ("/dl/twitter_1577855540407197696.mp4", 30.0, "X"),
+            ("/dl/The New Vimeo Player [76979871].mp4", 62.0, "Vimeo"),
+            ("/dl/BV13x41117TL.mp4", 554.0, "Bilibili"),
+            ("/dl/sm9.mp4", 320.0, "Niconico"),
+        ] {
+            let current = Current {
+                duration: Some(len),
+                ..Default::default()
+            };
+            let o = look_up(&ytdlp, Path::new(name), &current, &Want::Auto, &opts);
+            let f = o.found.unwrap_or_else(|| panic!("{name}: {:?}", o.error));
+            println!(
+                "{name}: {:?} by {:?}, {:.0}% via {}",
+                f.info.title,
+                f.info.uploader(),
+                f.score * 100.0,
+                f.via
+            );
+            assert!(f.via.starts_with(site), "{name} went via {}", f.via);
+            assert!(f.score > 0.9);
+        }
     }
 }

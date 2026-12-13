@@ -167,12 +167,23 @@ pub struct Hit {
     pub title: String,
     pub channel: Option<String>,
     pub duration: Option<f64>,
+    /// The site it is on, when known.
+    pub site: Option<&'static str>,
+}
+
+/// The browser whose cookies yt-dlp borrows, for sites that need a login
+/// (Instagram, Reddit, some X and Facebook posts). Empty means none.
+static COOKIES: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+pub fn set_cookies_browser(browser: &str) {
+    *COOKIES.write().unwrap_or_else(|e| e.into_inner()) = browser.trim().to_string();
 }
 
 fn run_json(ytdlp: &Path, args: &[&str]) -> Result<Value, String> {
     let out = tools::command(ytdlp)
         .args(["--no-warnings", "--ignore-config", "--no-playlist", "-J"])
         .args(["--socket-timeout", "20"])
+        .args(cookie_args())
         .args(args)
         .output()
         .map_err(|e| format!("could not run yt-dlp: {e}"))?;
@@ -191,6 +202,24 @@ fn run_json(ytdlp: &Path, args: &[&str]) -> Result<Value, String> {
     serde_json::from_slice(&out.stdout).map_err(|e| format!("yt-dlp gave odd output: {e}"))
 }
 
+fn cookie_args() -> Vec<String> {
+    let b = COOKIES.read().unwrap_or_else(|e| e.into_inner()).clone();
+    if b.is_empty() {
+        Vec::new()
+    } else {
+        vec!["--cookies-from-browser".into(), b]
+    }
+}
+
+/// True when yt-dlp's error means the site wants a signed-in user.
+pub fn needs_login(err: &str) -> bool {
+    let e = err.to_lowercase();
+    e.contains("cookies")
+        || e.contains("login")
+        || e.contains("log in")
+        || e.contains("authentication")
+}
+
 /// Full details for one URL (or `ytsearch1:` query).
 pub fn info(ytdlp: &Path, url: &str) -> Result<(Info, Value), String> {
     let v = run_json(ytdlp, &["--skip-download", url])?;
@@ -200,7 +229,19 @@ pub fn info(ytdlp: &Path, url: &str) -> Result<(Info, Value), String> {
 
 /// A quick YouTube search: titles, channels and lengths of the first `n` hits.
 pub fn search(ytdlp: &Path, query: &str, n: usize) -> Result<Vec<Hit>, String> {
-    let q = format!("ytsearch{n}:{query}");
+    site_search(ytdlp, "ytsearch", "YouTube", query, n)
+}
+
+/// A search on one of the sites yt-dlp can search itself (`ytsearch`,
+/// `scsearch`…).
+pub fn site_search(
+    ytdlp: &Path,
+    prefix: &str,
+    site: &'static str,
+    query: &str,
+    n: usize,
+) -> Result<Vec<Hit>, String> {
+    let q = format!("{prefix}{n}:{query}");
     let v = run_json(ytdlp, &["--flat-playlist", &q])?;
     Ok(v.get("entries")
         .and_then(|e| e.as_array())
@@ -210,10 +251,13 @@ pub fn search(ytdlp: &Path, query: &str, n: usize) -> Result<Vec<Hit>, String> {
             let id = e.get("id")?.as_str()?.to_string();
             let s = |k: &str| e.get(k).and_then(|x| x.as_str()).map(String::from);
             Some(Hit {
-                url: s("url").unwrap_or_else(|| format!("https://www.youtube.com/watch?v={id}")),
+                url: s("url")
+                    .or_else(|| s("webpage_url"))
+                    .unwrap_or_else(|| format!("https://www.youtube.com/watch?v={id}")),
                 title: s("title").unwrap_or_default(),
                 channel: s("channel").or_else(|| s("uploader")),
                 duration: e.get("duration").and_then(|d| d.as_f64()),
+                site: Some(site),
                 id,
             })
         })
