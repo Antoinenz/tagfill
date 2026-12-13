@@ -2,6 +2,10 @@
 
 Each milestone ends with a release (the updater and installers exist from M0, so every step reaches users the same way Tagsort does).
 
+## Where it stands (2026-12-14)
+- **M0 and M1 done in 0.1.0**, with two changes from the plan: the music spikes (AcoustID, MusicBrainz) moved to M2, and Ogg/Opus/WebM covers are saved as `name.jpg` next to the file instead of embedded (no lofty yet; that comes with M2). mkvpropedit was not needed: ffmpeg writes MKV attachments.
+- Next: M2 music.
+
 ## M0: shell and spikes
 - New repo, CI and release workflow, icon, signing key, updater: copied from Tagsort.
 - Window shell: folder bar, list, detail pane, menus, settings persisted.
