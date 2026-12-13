@@ -1,0 +1,50 @@
+[package]
+name = "tagfill"
+version = "0.1.0"
+edition = "2024"
+description = "Find missing metadata for your media on the web and write it in"
+authors = ["Antoine Rossi"]
+license = "MIT"
+repository = "https://github.com/Antoinenz/tagfill"
+
+[dependencies]
+dirs = "7.0.0"
+ed25519-dalek = "3.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "accesskit", "clipboard", "default_fonts", "links", "system_fonts", "wayland", "x11", "persistence"] }
+egui_extras = "0.38"
+env_logger = "0.11.13"
+flate2 = "1.1.11"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+rfd = "0.18.0"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+self-replace = "1.5.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tar = "0.4.46"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = "0.22.2"
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1.34"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[package.metadata.deb]
+name = "tagfill"
+maintainer = "Antoine Rossi"
+section = "utils"
+extended-description = "Finds missing metadata for downloaded media on the web (titles, uploaders, dates, covers, chapters, heatmaps) and writes it into the files."
+depends = "$auto"
+recommends = "ffmpeg, yt-dlp"
+assets = [
+    ["target/release/tagfill", "usr/bin/", "755"],
+    ["packaging/linux/tagfill.desktop", "usr/share/applications/", "644"],
+    ["assets/icon-256.png", "usr/share/icons/hicolor/256x256/apps/tagfill.png", "644"],
+    ["README.md", "usr/share/doc/tagfill/README.md", "644"],
+]

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tagfill
+GenericName=Metadata Finder
+Comment=Find missing metadata for your media on the web
+Exec=tagfill %f
+Icon=tagfill
+Terminal=false
+Categories=AudioVideo;Utility;FileTools;
+Keywords=music;video;tags;metadata;cover;chapters;youtube;

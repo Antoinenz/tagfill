@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Build universal app
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output tagfill \
+            target/aarch64-apple-darwin/release/tagfill \
+            target/x86_64-apple-darwin/release/tagfill
+          scripts/bundle-macos.sh tagfill "${GITHUB_REF_NAME#v}" Tagfill-macos-universal.zip
+      - name: Disk image
+        run: |
+          mkdir dmg
+          ditto -x -k Tagfill-macos-universal.zip dmg
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Tagfill -srcfolder dmg -ov -format UDZO Tagfill-macos-universal.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            Tagfill-macos-universal.zip
+            Tagfill-macos-universal.dmg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory tagfill-windows-x86_64 | Out-Null
+          Copy-Item target/release/tagfill.exe, README.md, LICENSE tagfill-windows-x86_64/
+          Compress-Archive tagfill-windows-x86_64 tagfill-windows-x86_64.zip
+      - name: Installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup --no-progress -y
+            $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          }
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          iscc /DAppVersion=$version packaging\windows\tagfill.iss
+          Move-Item dist\tagfill-setup-windows-x86_64.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            tagfill-windows-x86_64.zip
+            tagfill-setup-windows-x86_64.exe
+
+  linux:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: x86_64 }
+          - { os: ubuntu-22.04-arm, arch: aarch64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
+      - run: cargo build --release --locked
+      - name: Tarball
+        run: |
+          dir=tagfill-linux-${{ matrix.arch }}
+          mkdir "$dir"
+          cp target/release/tagfill README.md LICENSE packaging/linux/tagfill.desktop "$dir"/
+          cp assets/icon-256.png "$dir"/tagfill.png
+          tar czf "$dir.tar.gz" "$dir"
+      - name: Debian package
+        run: |
+          cargo deb --no-build --no-strip
+          cp target/debian/*.deb .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            tagfill-linux-${{ matrix.arch }}.tar.gz
+            *.deb
+
+  release:
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums, signed with the release key
+        env:
+          SIGNING_KEY: ${{ secrets.TAGFILL_SIGNING_KEY }}
+        run: |
+          cd out
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/key.pem" -rawin -in SHA256SUMS -out SHA256SUMS.sig
+          rm "$RUNNER_TEMP/key.pem"
+          test "$(wc -c < SHA256SUMS.sig)" -eq 64
+      - name: Notes from CHANGELOG.md
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '$0 ~ "^## \\[?"v {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notes.md
+          cat notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: notes.md
+          files: out/*
