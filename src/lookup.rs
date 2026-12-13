@@ -389,7 +389,11 @@ mod live {
             ("/dl/The New Vimeo Player [76979871].mp4", 62.0, "Vimeo"),
             ("/dl/BV13x41117TL.mp4", 554.0, "Bilibili"),
             ("/dl/sm9.mp4", 320.0, "Niconico"),
-            ("/dl/Kangaroo [3eac3b4561676c17df9132a9a1e62e3e].mp4", 81.0, "Rutube"),
+            (
+                "/dl/Kangaroo [3eac3b4561676c17df9132a9a1e62e3e].mp4",
+                81.0,
+                "Rutube",
+            ),
             ("/dl/clip_01GYXVB5Y8PWAPWCWMSBCFB05X.mp4", 35.0, "Kick clip"),
             ("/dl/AcFun/35457073.mp4", 174.0, "AcFun"),
             ("/dl/clip [4910815147462302].mp4", 918.0, "Weibo"),
