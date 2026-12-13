@@ -1,13 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod fetch;
+mod frames;
 mod identify;
 mod lookup;
 mod menu;
 mod net;
 mod probe;
+mod sites;
 mod tools;
 mod update;
+mod websearch;
 mod write;
 
 use std::collections::VecDeque;
@@ -135,6 +138,9 @@ struct Saved {
     auto_update: bool,
     last_update_check: u64,
     skipped_version: String,
+    web: websearch::WebSearch,
+    /// A browser whose cookies yt-dlp borrows ("" for none).
+    cookies_browser: String,
 }
 
 impl Default for Saved {
@@ -148,6 +154,8 @@ impl Default for Saved {
             auto_update: true,
             last_update_check: 0,
             skipped_version: String::new(),
+            web: websearch::WebSearch::default(),
+            cookies_browser: String::new(),
         }
     }
 }
@@ -418,7 +426,7 @@ impl Looker {
                     let _ = tx.send(Msg::Started(req.idx, req.generation));
                     ctx.request_repaint();
                     let out =
-                        lookup::look_up(&req.ytdlp, &req.path, &req.current, &req.want, req.opts);
+                        lookup::look_up(&req.ytdlp, &req.path, &req.current, &req.want, &req.opts);
                     let _ = tx.send(Msg::Done(req.idx, req.generation, Box::new(out)));
                     ctx.request_repaint();
                     fetch::pause();
@@ -499,11 +507,19 @@ struct App {
     upd: Upd,
     upd_method: update::Method,
     show_notes: Option<update::Release>,
+    /// Stills being grabbed for a picture search, for this file.
+    frames_job: Option<(PathBuf, FramesRx)>,
+    /// Stills grabbed for this file, with their textures.
+    frames: Option<(PathBuf, Vec<(frames::Frame, egui::TextureHandle)>)>,
+    frames_note: String,
     #[cfg(target_os = "macos")]
     native_menu: menu::NativeMenu,
 }
 
 use tools::Tools;
+use websearch::Engine;
+
+type FramesRx = Receiver<Result<Vec<frames::Frame>, String>>;
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -539,6 +555,9 @@ impl App {
             errors: Vec::new(),
             confirm_write: false,
             show_about: false,
+            frames_job: None,
+            frames: None,
+            frames_note: String::new(),
             upd: Upd::Idle,
             upd_method: update::method(),
             show_notes: None,
@@ -656,7 +675,10 @@ impl App {
             covers: self.saved.fill.covers,
             square_audio_covers: self.saved.fill.square_audio_covers,
             sponsorblock: self.saved.fill.sponsorblock,
+            web: self.saved.web.clone(),
+            cookies: !self.saved.cookies_browser.is_empty(),
         };
+        fetch::set_cookies_browser(&self.saved.cookies_browser);
         if !self.looking() {
             self.look_total = 0;
             self.look_done = 0;
@@ -674,7 +696,7 @@ impl App {
                 path: it.path.clone(),
                 current: it.current.clone(),
                 want,
-                opts,
+                opts: opts.clone(),
                 ytdlp: ytdlp.clone(),
             });
         }
@@ -887,6 +909,33 @@ impl App {
                 self.apply_reread(reread, State::Looked);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+        if let Some((path, rx)) = &self.frames_job {
+            match rx.try_recv() {
+                Ok(Ok(list)) => {
+                    let loaded = list
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, f)| {
+                            let tex = ctx.load_texture(
+                                format!("frame-{i}"),
+                                f.thumb.clone(),
+                                egui::TextureOptions::LINEAR,
+                            );
+                            (f, tex)
+                        })
+                        .collect();
+                    self.frames = Some((path.clone(), loaded));
+                    self.frames_note =
+                        "Click a picture to copy it, then paste it into a search site.".into();
+                    self.frames_job = None;
+                }
+                Ok(Err(e)) => {
+                    self.frames_note = format!("Could not grab pictures: {e}");
+                    self.frames_job = None;
+                }
+                Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
             }
         }
         if let Some(rx) = &self.tools_job
@@ -1148,6 +1197,11 @@ fn reveal(dir: &Path) {
         open_path(&dir.to_string_lossy());
     }
 }
+
+/// Browsers yt-dlp can read cookies from.
+const BROWSERS: &[&str] = &[
+    "chrome", "firefox", "safari", "edge", "brave", "opera", "vivaldi", "chromium", "whale",
+];
 
 const GREEN: Color32 = Color32::from_rgb(90, 180, 110);
 const AMBER: Color32 = Color32::from_rgb(210, 160, 60);
@@ -1610,6 +1664,98 @@ impl App {
             .small()
             .weak(),
         );
+
+        ui.add_space(10.0);
+        ui.heading("Finding videos");
+        ui.label(
+            RichText::new(
+                "YouTube and SoundCloud are searched by name. Other sites need a web \
+                 search engine; ids in file names work without one.",
+            )
+            .small()
+            .weak(),
+        );
+        let w = &mut self.saved.web;
+        ui.horizontal(|ui| {
+            ui.label("Web search:");
+            egui::ComboBox::from_id_salt("web-engine")
+                .selected_text(match w.engine {
+                    Engine::Off => "Off",
+                    Engine::Brave => "Brave Search",
+                    Engine::Searxng => "SearXNG",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut w.engine, Engine::Off, "Off");
+                    ui.selectable_value(&mut w.engine, Engine::Brave, "Brave Search");
+                    ui.selectable_value(&mut w.engine, Engine::Searxng, "SearXNG");
+                });
+        });
+        match w.engine {
+            Engine::Off => {}
+            Engine::Brave => {
+                let hint = if websearch::bundled_key().is_some() {
+                    "built-in key; or paste your own"
+                } else {
+                    "paste your API key"
+                };
+                ui.add(
+                    egui::TextEdit::singleline(&mut w.brave_key)
+                        .password(true)
+                        .hint_text(hint)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Brave gives free monthly searches.")
+                            .small()
+                            .weak(),
+                    );
+                    if ui.small_button("Get a key").clicked() {
+                        open_path("https://api-dashboard.search.brave.com/");
+                    }
+                });
+            }
+            Engine::Searxng => {
+                ui.add(
+                    egui::TextEdit::singleline(&mut w.searxng_url)
+                        .hint_text("https://searx.example.com")
+                        .desired_width(f32::INFINITY),
+                );
+                ui.label(
+                    RichText::new(
+                        "Your own SearXNG server, with the json format turned on in settings.yml.",
+                    )
+                    .small()
+                    .weak(),
+                );
+            }
+        }
+        if w.engine != Engine::Off && !w.ready() {
+            ui.label(
+                RichText::new("Not set up yet, so it is not used.")
+                    .small()
+                    .color(AMBER),
+            );
+        }
+
+        ui.horizontal(|ui| {
+            ui.label("Cookies from:");
+            let b = &mut self.saved.cookies_browser;
+            egui::ComboBox::from_id_salt("cookies")
+                .selected_text(if b.is_empty() { "None" } else { b.as_str() })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(b, String::new(), "None");
+                    for name in BROWSERS {
+                        ui.selectable_value(b, name.to_string(), *name);
+                    }
+                });
+        })
+        .response
+        .on_hover_text(
+            "Instagram, Reddit and some X and Facebook posts only show to signed-in \
+             users. yt-dlp can read your browser's cookies to look them up as you. \
+             They are only sent to those sites.",
+        );
     }
 
     fn visible_rows(&self) -> Vec<usize> {
@@ -1875,6 +2021,13 @@ impl App {
                 RichText::new(match clue {
                     identify::Clue::Url { url, via } => format!("Will use the {via}: {url}"),
                     identify::Clue::Search(q) => format!("Will search for “{q}”"),
+                    identify::Clue::Guesses { guesses, query } => {
+                        let sites: Vec<&str> = guesses.iter().map(|g| g.site).collect();
+                        format!(
+                            "Will try the id in the name on {}, then search for “{query}”",
+                            sites.join(", ")
+                        )
+                    }
                 })
                 .small()
                 .weak(),
@@ -1903,6 +2056,9 @@ impl App {
                     }
                     ui.label(RichText::new(format!("{:>3}%", (s * 100.0).round())).monospace());
                     let mut t = h.title.clone();
+                    if let Some(site) = h.site.filter(|s| *s != "YouTube") {
+                        t = format!("{site}: {t}");
+                    }
                     if let Some(c) = &h.channel {
                         t.push_str(&format!(" · {c}"));
                     }
@@ -1953,6 +2109,102 @@ impl App {
             self.find_text.clear();
             self.look_up(ctx, vec![(idx, w)]);
         }
+        self.picture_search_ui(ui, ctx, idx);
+    }
+
+    /// Stills from the video to drop into a reverse image search.
+    fn picture_search_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, idx: usize) {
+        let it = &self.items[idx];
+        let is_video = probe::VIDEO.contains(&probe::ext_of(&it.path).as_str())
+            && it.current.video_streams > 0;
+        if !is_video {
+            return;
+        }
+        let path = it.path.clone();
+        let duration = it.current.duration.unwrap_or(0.0);
+        ui.add_space(10.0);
+        egui::CollapsingHeader::new("Search by picture")
+            .id_salt(("picture-search", &path))
+            .default_open(it.found().is_none() && it.state == State::Looked)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(
+                        "No name or id to go on? Grab a few pictures from the video, paste one \
+                         into a reverse image search, and paste the link you find above.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                let grabbing = self.frames_job.as_ref().is_some_and(|(p, _)| *p == path);
+                let ffmpeg = self.tools.ffmpeg.clone();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            ffmpeg.is_some() && !grabbing,
+                            egui::Button::new(if grabbing {
+                                "Grabbing…"
+                            } else {
+                                "Grab Pictures"
+                            }),
+                        )
+                        .clicked()
+                        && let Some(ff) = ffmpeg
+                    {
+                        let (tx, rx) = channel();
+                        let (p, c) = (path.clone(), ctx.clone());
+                        thread::spawn(move || {
+                            let _ = tx.send(frames::grab(&ff, &p, duration));
+                            c.request_repaint();
+                        });
+                        self.frames_job = Some((path.clone(), rx));
+                        self.frames = None;
+                        self.frames_note.clear();
+                    }
+                    for (name, url) in frames::ENGINES {
+                        if ui.button(*name).on_hover_text(*url).clicked() {
+                            open_path(url);
+                        }
+                    }
+                });
+                let mine = self.frames.as_ref().filter(|(p, _)| *p == path);
+                if let Some((_, list)) = mine {
+                    let mut copy = None;
+                    ui.horizontal_wrapped(|ui| {
+                        for (f, tex) in list {
+                            let size = tex.resolution_vec2();
+                            let scale = 150.0 / size.x.max(1.0);
+                            let r = ui
+                                .add(
+                                    egui::Image::new((tex.id(), size * scale))
+                                        .sense(egui::Sense::click()),
+                                )
+                                .on_hover_text(format!("At {}. Click to copy.", fmt_time(f.at)));
+                            if r.clicked() {
+                                copy = Some(f.path.clone());
+                            }
+                        }
+                    });
+                    let folder = frames::folder_of(&list.iter().map(|x| &x.0).collect::<Vec<_>>());
+                    if ui.small_button("Show in folder").clicked()
+                        && let Some(d) = folder
+                    {
+                        reveal(&d);
+                    }
+                    if let Some(p) = copy {
+                        match frames::full(&p) {
+                            Ok(img) => {
+                                ctx.copy_image(img);
+                                self.frames_note =
+                                    "Copied. Open a search site and paste it in.".into();
+                            }
+                            Err(e) => self.frames_note = format!("Could not copy: {e}"),
+                        }
+                    }
+                }
+                if !self.frames_note.is_empty() && (mine.is_some() || self.frames_job.is_none()) {
+                    ui.label(RichText::new(&self.frames_note).small());
+                }
+            });
     }
 
     fn windows(&mut self, ctx: &egui::Context) {
