@@ -28,12 +28,12 @@ It then shows what it found next to what the file already has. Sure matches are 
 
 ### Finding videos from other sites
 
-Free search engines block programs, so searching sites other than YouTube and SoundCloud needs a web search engine, set under **Finding videos**:
+YouTube, SoundCloud, Dailymotion and Niconico are searched directly. Free search engines block programs, so searching other sites needs a web search engine, set under **Finding videos**:
 
 - **Brave Search**: get a free API key at [api-dashboard.search.brave.com](https://api-dashboard.search.brave.com/) and paste it in.
 - **SearXNG**: the address of your own [SearXNG](https://docs.searxng.org) server, with `json` added to `search.formats` in its `settings.yml`.
 
-Results are kept only when they are on a known video site. If you know where a folder's files came from, pick those sites under **Files in this folder came from**: every file in that folder is then only tried and searched on them, and their plain-looking ids (Reddit, AcFun, Newgrounds…) count without the site's name in the file name. Tagfill remembers the choice for each folder. Instagram, Reddit and some X and Facebook posts only show to signed-in users: choose your browser under **Cookies from** and yt-dlp borrows its cookies to look them up as you.
+Results are kept only when they are on a known video site. If you know where a folder's files came from, pick those sites under **Files in this folder came from**: every file in that folder is then only tried and searched on them, and their plain-looking ids (Reddit, AcFun, Newgrounds…) count without the site's name in the file name. Tagfill remembers the choice for each folder. Instagram, Reddit and some X and Facebook posts only show to signed-in users: choose your browser under **Cookies from** and yt-dlp borrows its cookies to look them up as you. On macOS, Safari's cookies can only be read once Tagfill has Full Disk Access (System Settings › Privacy & Security); Tagfill shows a button to get there.
 
 When a file has no clue at all, **Search by picture** grabs four stills from the video. Click one to copy it, open Google Lens, Bing, Yandex or TinEye from the buttons there, paste it in, and paste the link you find back into Tagfill. (No reverse image search has a free API, so this part is by hand.)
 
