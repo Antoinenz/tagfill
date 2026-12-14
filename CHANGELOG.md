@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.0] - 2026-12-14
+
+- Much faster writing to MP4 and M4A files, above all on network shares: tags and covers are written into the file in place, a few kilobytes, instead of the whole file being read and written again. The audio and video are not touched. Undo keeps only the changed bytes, on your Mac. Files getting chapters, and other formats, still go through ffmpeg.
+
 ## [0.5.1] - 2026-12-14
 
 - Clicking a file's name in the list selects it (the text used to take the click).
