@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.2] - 2026-12-14
+
+- macOS: Cmd+C, Cmd+V, Cmd+X and Cmd+A work in text boxes again (the Edit menu used to take those keys without passing them on).
+- The "Files in this folder came from" list stays open while you type in its filter or tick sites.
+- Update and Restart opens the new version reliably on macOS; before, the app sometimes stayed closed after updating.
+
 ## [0.4.1] - 2026-12-14
 
 - Searches on one site (a folder's chosen sites, or a site named in the file) use general web results, where `site:` works; video searches ignore it.
