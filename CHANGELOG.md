@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.1] - 2026-12-14
+
+- Searches on one site (a folder's chosen sites, or a site named in the file) use general web results, where `site:` works; video searches ignore it.
+- Web results are scored on their title and the text under them, and the best of the top three is kept after fetching their real details.
+
 ## [0.4.0] - 2026-12-14
 
 - **Files in this folder came from**: pick the sites a folder's files are from, and every lookup in that folder only tries ids from them and searches them (one web search per site). Plain-looking ids count once a site is picked. Remembered per folder, with a button to look everything up again.
