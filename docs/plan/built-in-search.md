@@ -1,4 +1,4 @@
-# Built-in web search (idea, not started)
+# Built-in web search (option 1 built, waiting for Tagfill's search engine id)
 
 Most people will never set up a Brave key or a SearXNG server, so files from
 sites without their own search (TikTok, X, Instagram…) can't be searched for
@@ -55,8 +55,73 @@ practice means "Google Custom Search through a public search-engine id".
 4. **A shared Tagfill relay** (our SearXNG made public with limits). All users'
    searches from one address get it blocked fast, and it costs upkeep.
 
-## Next step
+## Status
 
-Decide on option 1. If yes: Antoine creates the Programmable Search Engine and
-gives its id; Tagfill adds a "Built-in (Google)" engine, made the default, with
-Brave and SearXNG still available.
+Option 1 chosen 2026-12-14 and built: engine **Built-in (Google)** in
+`src/websearch.rs`. It uses the user's own id if one is pasted, otherwise
+Tagfill's, built in from the repository variable `TAGFILL_CSE_CX` (release
+workflow). It becomes the default engine for new settings once that id
+exists. Live test: `TAGFILL_TEST_CX=<id> cargo test -- --ignored live_google`.
+
+## Making Tagfill's search engine
+
+1. Sign in at <https://programmablesearchengine.google.com/controlpanel/create>.
+2. Name: Tagfill. "What to search": the sites below (or the whole web, if
+   Google still offers it). SafeSearch off.
+3. Copy the "Search engine ID" (`cx`), then
+   `gh variable set TAGFILL_CSE_CX --repo Antoinenz/tagfill --body <id>`.
+
+Sites (one per site Tagfill knows; `*.` covers subdomains):
+
+```
+*.youtube.com/*
+*.tiktok.com/*
+*.x.com/*
+*.douyin.com/*
+*.instagram.com/*
+*.bilibili.com/*
+*.nicovideo.jp/*
+*.vimeo.com/*
+*.soundcloud.com/*
+*.dailymotion.com/*
+*.twitch.tv/*
+*.facebook.com/*
+*.rumble.com/*
+*.vk.com/*
+*.loom.com/*
+*.reddit.com/*
+*.streamable.com/*
+*.imgur.com/*
+*.bitchute.com/*
+*.9gag.com/*
+*.pinterest.com/*
+*.archive.org/*
+*.odysee.com/*
+*.kick.com/*
+*.bandcamp.com/*
+*.mixcloud.com/*
+*.threads.net/*
+*.rutube.ru/*
+*.dzen.ru/*
+*.xiaohongshu.com/*
+*.fc2.com/*
+*.youku.com/*
+*.v.qq.com/*
+*.weibo.com/*
+*.acfun.cn/*
+*.aparat.com/*
+*.ok.ru/*
+*.linkedin.com/*
+*.naver.com/*
+*.globo.com/*
+*.newgrounds.com/*
+*.pornhub.com/*
+*.xvideos.com/*
+*.xnxx.com/*
+*.xhamster.com/*
+*.redtube.com/*
+*.youporn.com/*
+*.eporner.com/*
+*.manyvids.com/*
+*.snapchat.com/*
+```
