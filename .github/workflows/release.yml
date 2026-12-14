@@ -9,6 +9,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Built into release builds when set (repository settings › variables and secrets).
+  TAGFILL_CSE_CX: ${{ vars.TAGFILL_CSE_CX }}
+  TAGFILL_BRAVE_KEY: ${{ secrets.TAGFILL_BRAVE_KEY }}
 
 jobs:
   macos:
