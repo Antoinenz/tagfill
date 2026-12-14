@@ -1877,6 +1877,9 @@ impl App {
     fn files_ui(&mut self, ui: &mut egui::Ui) {
         let rows = self.visible_rows();
         let mut clicked = None;
+        // Selectable text would take the click, so a click on a file's name
+        // did not select its row.
+        ui.style_mut().interaction.selectable_labels = false;
         TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
