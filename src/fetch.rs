@@ -214,6 +214,38 @@ fn cookie_args() -> Vec<String> {
 }
 
 /// True when yt-dlp's error means the site wants a signed-in user.
+/// macOS only lets apps with Full Disk Access read Safari's cookies. True
+/// when Tagfill (and so yt-dlp, which it starts) is not allowed to.
+pub fn safari_cookies_blocked() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(home) = std::env::var_os("HOME") else {
+            return false;
+        };
+        let file = std::path::Path::new(&home)
+            .join("Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies");
+        matches!(
+            std::fs::File::open(file),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// The Full Disk Access list in System Settings.
+pub const FULL_DISK_ACCESS_SETTINGS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+
+/// yt-dlp's error when macOS keeps Safari's cookies from it.
+pub fn safari_refused(err: &str) -> bool {
+    err.contains("Cookies.binarycookies") && err.contains("not permitted")
+}
+
+pub const SAFARI_HELP: &str = "macOS only lets apps with Full Disk Access read Safari's cookies. \
+     Add Tagfill under System Settings › Privacy & Security › Full Disk Access, \
+     then quit and reopen Tagfill. Or choose another browser under Cookies";
+
 pub fn needs_login(err: &str) -> bool {
     let e = err.to_lowercase();
     e.contains("cookies")
@@ -520,5 +552,17 @@ mod tests {
         let c = cover_from_bytes(&png, true).unwrap();
         assert_eq!((c.width, c.height), (36, 36));
         assert_eq!(&c.jpeg[..2], &[0xFF, 0xD8]);
+    }
+}
+
+#[cfg(test)]
+mod safari_tests {
+    #[test]
+    fn spots_refused_safari_cookies() {
+        let e = "ERROR: [Errno 1] Operation not permitted: '/Users/a/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies'";
+        assert!(super::safari_refused(e));
+        assert!(!super::safari_refused(
+            "ERROR: Requested format is not available"
+        ));
     }
 }

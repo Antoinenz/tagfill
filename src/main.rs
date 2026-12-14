@@ -1805,6 +1805,18 @@ impl App {
              users. yt-dlp can read your browser's cookies to look them up as you. \
              They are only sent to those sites.",
         );
+        if self.saved.cookies_browser == "safari" && fetch::safari_cookies_blocked() {
+            ui.label(
+                RichText::new(fetch::SAFARI_HELP.to_string() + ".")
+                    .small()
+                    .color(AMBER),
+            );
+            if ui.button("Open Full Disk Access Settings").clicked() {
+                let _ = std::process::Command::new("open")
+                    .arg(fetch::FULL_DISK_ACCESS_SETTINGS)
+                    .spawn();
+            }
+        }
     }
 
     fn visible_rows(&self) -> Vec<usize> {

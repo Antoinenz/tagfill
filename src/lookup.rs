@@ -327,7 +327,9 @@ fn search_and_pick(
 
 /// yt-dlp's error, with what to do about logins.
 fn explain(err: &str, opts: &Options) -> String {
-    if fetch::needs_login(err) && !opts.cookies {
+    if fetch::safari_refused(err) {
+        format!("{}.", fetch::SAFARI_HELP)
+    } else if fetch::needs_login(err) && !opts.cookies {
         format!(
             "{err}. This site wants you signed in: choose your browser under Cookies, then look it up again."
         )
