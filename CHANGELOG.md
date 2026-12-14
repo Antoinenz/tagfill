@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.1] - 2026-12-14
+
+- Clicking a file's name in the list selects it (the text used to take the click).
+- Web search can use Google's Programmable Search with a search engine id you paste in; a built-in id comes in a later version.
+
 ## [0.5.0] - 2026-12-14
 
 - Dailymotion and Niconico are searched through their own search, so files from them are found without a web search engine.
