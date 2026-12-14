@@ -79,18 +79,21 @@ pub fn guesses(stem: &str, context: &str, audio: bool, only: &[&'static Site]) -
     let mut out: Vec<Guess> = Vec::new();
     let mut push = |site: &Site, id: &str| {
         let url = (site.url)(id);
-        if !url.is_empty() && !out.iter().any(|g| g.url == url) {
+        let real = !url.is_empty();
+        if real && !out.iter().any(|g| g.url == url) {
             out.push(Guess {
                 site: site.name,
                 url,
             });
         }
+        real
     };
+    let mut any = false;
     // Sites the name or folder mentions come first, whatever the id's shape.
     for site in &hinted {
         for (t, _) in &tokens {
             if (site.is_id)(t) {
-                push(site, t);
+                any |= push(site, t);
             }
         }
     }
@@ -106,7 +109,22 @@ pub fn guesses(stem: &str, context: &str, audio: bool, only: &[&'static Site]) -
                 Shape::HintOnly => false,
             };
             if ok && (site.is_id)(t) {
-                push(site, t);
+                any |= push(site, t);
+            }
+        }
+    }
+    // yt-dlp names files "Title [id].ext", so a bracketed word is almost
+    // surely an id even when its shape could be many sites': as a last
+    // resort, try the sites with plain-looking ids too.
+    if !any {
+        for (t, in_brackets) in &tokens {
+            if !*in_brackets {
+                continue;
+            }
+            for site in sites::SITES.iter().filter(|s| s.shape == Shape::HintOnly) {
+                if (site.is_id)(t) {
+                    push(site, t);
+                }
             }
         }
     }
@@ -460,7 +478,11 @@ mod tests {
         assert_eq!(sites("Talk [76979871]", "dl/a"), ["Vimeo", "SoundCloud"]);
         assert_eq!(sites("Mix [76979871]", "dl/a").len(), 2);
         assert_eq!(sites("Thing [abc123x]", "Reddit/a"), ["Reddit"]);
-        assert_eq!(sites("Thing [abc123x]", "dl/a"), Vec::<&str>::new());
+        // A bracketed id no shape claims: the plain-id sites are tried too.
+        assert!(sites("Thing [abc123x]", "dl/a").contains(&"Reddit"));
+        assert!(sites("Thing [abc123x]", "dl/a").len() <= 5);
+        // Not without brackets.
+        assert!(!sites("Thing abc123x", "dl/a").contains(&"Reddit"));
         assert_eq!(sites("Plain name", "dl/a"), Vec::<&str>::new());
         assert_eq!(
             sites("Video [BV13x41117TL]", "dl/a"),
