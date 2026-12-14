@@ -2174,41 +2174,45 @@ impl App {
             1..=3 => chosen.join(", "),
             n => format!("{n} sites"),
         };
-        ui.menu_button(format!("{summary} ⏷"), |ui| {
-            ui.set_min_width(220.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.site_filter)
-                    .hint_text("Filter sites…")
-                    .desired_width(f32::INFINITY),
-            );
-            if ui
-                .add_enabled(!chosen.is_empty(), egui::Button::new("Any site"))
-                .clicked()
-            {
-                chosen.clear();
-            }
-            ui.separator();
-            let q = self.site_filter.to_lowercase();
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
-                .show(ui, |ui| {
-                    for name in sites::names() {
-                        if !q.is_empty() && !name.to_lowercase().contains(&q) {
-                            continue;
-                        }
-                        let mut on = chosen.iter().any(|c| c == name);
-                        if ui.checkbox(&mut on, name).changed() {
-                            if on {
-                                chosen.push(name.to_string());
-                            } else {
-                                chosen.retain(|c| c != name);
+        // Stays open while typing in the filter and ticking sites.
+        let config = egui::containers::menu::MenuConfig::new()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let (button, _) = egui::containers::menu::MenuButton::new(format!("{summary} ⏷"))
+            .config(config)
+            .ui(ui, |ui| {
+                ui.set_min_width(220.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.site_filter)
+                        .hint_text("Filter sites…")
+                        .desired_width(f32::INFINITY),
+                );
+                if ui
+                    .add_enabled(!chosen.is_empty(), egui::Button::new("Any site"))
+                    .clicked()
+                {
+                    chosen.clear();
+                }
+                ui.separator();
+                let q = self.site_filter.to_lowercase();
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for name in sites::names() {
+                            if !q.is_empty() && !name.to_lowercase().contains(&q) {
+                                continue;
+                            }
+                            let mut on = chosen.iter().any(|c| c == name);
+                            if ui.checkbox(&mut on, name).changed() {
+                                if on {
+                                    chosen.push(name.to_string());
+                                } else {
+                                    chosen.retain(|c| c != name);
+                                }
                             }
                         }
-                    }
-                });
-        })
-        .response
-        .on_hover_text(
+                    });
+            });
+        button.on_hover_text(
             "Only these sites are tried for every file in this folder: ids in file \
              names, and searches. Plain ids like Reddit's count once a site is chosen.",
         );
