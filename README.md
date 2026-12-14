@@ -37,7 +37,7 @@ Results are kept only when they are on a known video site. If you know where a f
 
 When a file has no clue at all, **Search by picture** grabs four stills from the video. Click one to copy it, open Google Lens, Bing, Yandex or TinEye from the buttons there, paste it in, and paste the link you find back into Tagfill. (No reverse image search has a free API, so this part is by hand.)
 
-Files are rewritten with ffmpeg, which copies the audio and video as they are (never re-encoded). By default the original is kept as a hidden file until your next write, so **Undo Last Write** puts everything back. Modified dates are kept too.
+MP4 and M4A tags and covers are written in place: only the small block holding them changes, so even big files on a network share take a moment. Other files, and MP4s getting chapters, are rewritten with ffmpeg, which copies the audio and video as they are (never re-encoded). By default the original is kept as a hidden file until your next write, so **Undo Last Write** puts everything back. Modified dates are kept too.
 
 Tagfill is for people without a media server, or whose player does not fetch metadata by itself. Music lookups (MusicBrainz, AcoustID), movies and TV (TMDB) come next; see the [roadmap](docs/plan/roadmap.md).
 
