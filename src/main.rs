@@ -8,6 +8,7 @@ mod menu;
 mod net;
 mod probe;
 mod sites;
+mod sitesearch;
 mod tools;
 mod update;
 mod websearch;

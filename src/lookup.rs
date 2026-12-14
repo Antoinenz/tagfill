@@ -9,6 +9,7 @@ use crate::fetch::{self, Cover, Hit, Info, Segment};
 use crate::identify::{self, Clue};
 use crate::probe::{self, Current};
 use crate::sites::{self, Site};
+use crate::sitesearch;
 use crate::websearch::{self, WebSearch};
 
 #[derive(Clone, Debug)]
@@ -185,10 +186,16 @@ fn search_all(
             failures,
         );
     }
+    // Sites with their own open search are searched there, engine or not.
+    for site in hinted.iter().filter(|s| sitesearch::can_search(s.name)) {
+        add(sitesearch::search(site.name, q, 5), failures);
+    }
+    let searched_directly =
+        |n: &str| matches!(n, "YouTube" | "SoundCloud") || sitesearch::can_search(n);
     if opts.web.ready() {
         let others: Vec<&str> = hinted
             .iter()
-            .filter(|s| !matches!(s.name, "YouTube" | "SoundCloud"))
+            .filter(|s| !searched_directly(s.name))
             .map(|s| s.domain)
             .collect();
         if opts.only.is_empty() || others.is_empty() {
@@ -208,12 +215,18 @@ fn search_all(
                 }
             }
         }
-    } else if elsewhere && !named("YouTube") && !named("SoundCloud") {
-        let names: Vec<&str> = hinted.iter().map(|s| s.name).collect();
-        failures.push(format!(
+    } else {
+        let names: Vec<&str> = hinted
+            .iter()
+            .map(|s| s.name)
+            .filter(|n| !searched_directly(n))
+            .collect();
+        if !names.is_empty() {
+            failures.push(format!(
             "{} can't be searched without a web search engine: set one up under Finding videos, or paste the link",
             names.join(" and ")
         ));
+        }
     }
     let mut seen: Vec<String> = Vec::new();
     let mut scored: Vec<(Hit, f32)> = hits
