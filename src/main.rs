@@ -1324,6 +1324,13 @@ fn heatmap_ui(ui: &mut egui::Ui, f: &lookup::Found, chapters: &[Chapter], show_s
 }
 
 impl eframe::App for App {
+    /// The native Edit menu's Cut, Copy, Paste and Select All become egui
+    /// events here, before the frame, so text boxes handle them as keys.
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        raw_input.events.extend(self.native_menu.edit_events());
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, eframe::APP_KEY, &self.saved);
     }
