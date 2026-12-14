@@ -225,13 +225,22 @@ fn search_all(
             new
         })
         .map(|h| {
-            let s = identify::score(
-                q,
-                &h.title,
-                h.channel.as_deref(),
-                current.duration,
-                h.duration,
-            );
+            let s = match &h.about {
+                // A web result: its caption may be in the snippet.
+                Some(about) => identify::loose_score(
+                    q,
+                    &format!("{} {about}", h.title),
+                    current.duration,
+                    h.duration,
+                ),
+                None => identify::score(
+                    q,
+                    &h.title,
+                    h.channel.as_deref(),
+                    current.duration,
+                    h.duration,
+                ),
+            };
             (h, s)
         })
         .collect();
@@ -276,10 +285,12 @@ fn search_and_pick(
         out.error = Some("No close match; pick one below or search again".into());
         return None;
     }
+    // Fetch the likeliest few and keep the one that matches best once the
+    // real title, channel and length are known.
+    let mut best: Option<(Info, Value, String, f32)> = None;
     for h in good {
         match fetch::info(ytdlp, &h.url) {
             Ok((info, raw)) => {
-                // Now the real title, channel and length are known, score once more.
                 let s = identify::score(
                     q,
                     info.title.as_deref().unwrap_or_default(),
@@ -291,10 +302,18 @@ fn search_and_pick(
                     Some(site) if site != "YouTube" => format!("search ({site})"),
                     _ => "search".to_string(),
                 };
-                return Some((info, raw, via, s));
+                if best.as_ref().is_none_or(|b| s > b.3) {
+                    best = Some((info, raw, via, s));
+                }
+                if s >= 0.9 {
+                    break;
+                }
             }
             Err(e) => failures.push(e),
         }
+    }
+    if best.is_some() {
+        return best;
     }
     out.error = Some(explain(
         failures
@@ -438,5 +457,54 @@ mod live {
             assert!(f.via.starts_with(site), "{name} went via {}", f.via);
             assert!(f.score > 0.9);
         }
+    }
+
+    /// A no-id file found by web search on one site, through SearXNG:
+    /// `TAGFILL_SEARXNG=https://… cargo test -- --ignored live_searxng --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_searxng() {
+        let Ok(url) = std::env::var("TAGFILL_SEARXNG") else {
+            eprintln!("TAGFILL_SEARXNG not set; skipped");
+            return;
+        };
+        let ytdlp = crate::tools::find("yt-dlp").expect("yt-dlp");
+        let opts = Options {
+            covers: false,
+            square_audio_covers: false,
+            sponsorblock: false,
+            web: WebSearch {
+                engine: crate::websearch::Engine::Searxng,
+                brave_key: String::new(),
+                searxng_url: url,
+            },
+            cookies: false,
+            only: vec![sites::by_name("TikTok").unwrap()],
+        };
+        let current = Current {
+            duration: Some(27.0),
+            ..Default::default()
+        };
+        let o = look_up(
+            &ytdlp,
+            Path::new("/dl/Tag 1 Friend reverse this Video and look what happens.mp4"),
+            &current,
+            &Want::Auto,
+            &opts,
+        );
+        for (h, s) in &o.hits {
+            println!("  {:>3.0}% {:?} {}", s * 100.0, h.site, h.url);
+        }
+        let f = o.found.unwrap_or_else(|| panic!("{:?}", o.error));
+        println!(
+            "found {:?} {:.0}% via {}",
+            f.info.title,
+            f.score * 100.0,
+            f.via
+        );
+        // Search engines' results vary from run to run; what must hold is
+        // that only TikTok was searched, and a wrong video is not "sure".
+        assert!(f.via.contains("TikTok"), "{}", f.via);
+        assert!(f.info.id == "6742501081818877190" || f.score < 0.8);
     }
 }

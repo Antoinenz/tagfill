@@ -169,6 +169,8 @@ pub struct Hit {
     pub duration: Option<f64>,
     /// The site it is on, when known.
     pub site: Option<&'static str>,
+    /// The text under a web search result, which often has the caption.
+    pub about: Option<String>,
 }
 
 /// The browser whose cookies yt-dlp borrows, for sites that need a login
@@ -258,6 +260,7 @@ pub fn site_search(
                 channel: s("channel").or_else(|| s("uploader")),
                 duration: e.get("duration").and_then(|d| d.as_f64()),
                 site: Some(site),
+                about: None,
                 id,
             })
         })

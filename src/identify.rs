@@ -315,6 +315,22 @@ pub fn title_score(query: &str, candidate: &str) -> f32 {
     (hit / q.len() as f32 - extra * 0.02).clamp(0.0, 1.0)
 }
 
+/// For web search results, whose titles ("… | TikTok") and snippets carry
+/// many words of their own: the share of the query's words found anywhere
+/// in them, with no penalty for extra words.
+pub fn loose_score(query: &str, text: &str, file: Option<f64>, hit: Option<f64>) -> f32 {
+    let q = words(query);
+    if q.is_empty() {
+        return 0.0;
+    }
+    let c = words(text);
+    let t = q.iter().filter(|w| c.contains(w)).count() as f32 / q.len() as f32;
+    match (file, hit) {
+        (Some(a), Some(b)) => t * 0.7 + duration_score(a, b) * 0.3,
+        _ => t * 0.85,
+    }
+}
+
 /// 1 when the lengths agree within 2 s, falling to 0 at 30 s apart.
 pub fn duration_score(a: f64, b: f64) -> f32 {
     let d = (a - b).abs();

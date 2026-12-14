@@ -77,8 +77,14 @@ pub fn search(ws: &WebSearch, query: &str, site: Option<&str>) -> Result<Vec<Hit
     };
     let hits = match ws.engine {
         Engine::Off => return Ok(Vec::new()),
-        Engine::Brave => brave(ws.brave_key().ok_or("No Brave Search key")?, &q)?,
-        Engine::Searxng => searxng(ws.searxng_url.trim(), &q)?,
+        // Video searches ignore `site:`, so a search on one site uses the
+        // general web results, where it works.
+        Engine::Brave => brave(
+            ws.brave_key().ok_or("No Brave Search key")?,
+            &q,
+            site.is_some(),
+        )?,
+        Engine::Searxng => searxng(ws.searxng_url.trim(), &q, site.is_some())?,
     };
     let mut seen = Vec::new();
     Ok(hits
@@ -107,9 +113,10 @@ fn wait_turn() {
     *last = Some(Instant::now());
 }
 
-fn brave(key: &str, q: &str) -> Result<Vec<Hit>, String> {
+fn brave(key: &str, q: &str, web: bool) -> Result<Vec<Hit>, String> {
     let url = format!(
-        "https://api.search.brave.com/res/v1/videos/search?q={}&count=20&safesearch=off",
+        "https://api.search.brave.com/res/v1/{}/search?q={}&count=20&safesearch=off",
+        if web { "web" } else { "videos" },
         net::encode(q)
     );
     wait_turn();
@@ -127,7 +134,11 @@ fn brave(key: &str, q: &str) -> Result<Vec<Hit>, String> {
         429 => return Err("Brave Search: out of searches for now".into()),
         s => return Err(format!("Brave Search answered {s}")),
     }
-    let v: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+    let mut v: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+    if web {
+        // Web results sit under "web"; same shape otherwise.
+        v = v.get("web").cloned().unwrap_or_default();
+    }
     Ok(results(&v, |r| {
         let video = r.get("video");
         let vs = |k: &str| video.and_then(|v| v.get(k)).and_then(|x| x.as_str());
@@ -138,7 +149,7 @@ fn brave(key: &str, q: &str) -> Result<Vec<Hit>, String> {
     }))
 }
 
-fn searxng(base: &str, q: &str) -> Result<Vec<Hit>, String> {
+fn searxng(base: &str, q: &str, web: bool) -> Result<Vec<Hit>, String> {
     let base = base.trim_end_matches('/');
     let base = if base.starts_with("http") {
         base.to_string()
@@ -146,8 +157,9 @@ fn searxng(base: &str, q: &str) -> Result<Vec<Hit>, String> {
         format!("https://{base}")
     };
     let url = format!(
-        "{base}/search?q={}&format=json&categories=videos",
-        net::encode(q)
+        "{base}/search?q={}&format=json&categories={}",
+        net::encode(q),
+        if web { "general" } else { "videos" }
     );
     let (status, body) = net::get_with(&url, &[("Accept", "application/json")], 4 << 20)?;
     match status {
@@ -182,6 +194,11 @@ fn results(v: &Value, extra: impl Fn(&Value) -> (Option<String>, Option<f64>)) -
             let url = r.get("url")?.as_str()?.to_string();
             let title = r.get("title")?.as_str()?.to_string();
             let (channel, duration) = extra(r);
+            let about = ["description", "content"]
+                .iter()
+                .find_map(|k| r.get(*k).and_then(|x| x.as_str()))
+                .map(strip_tags)
+                .filter(|a| !a.trim().is_empty());
             Some(Hit {
                 id: url.clone(),
                 site: sites::name_of(&url),
@@ -189,6 +206,7 @@ fn results(v: &Value, extra: impl Fn(&Value) -> (Option<String>, Option<f64>)) -
                 title: strip_tags(&title),
                 channel,
                 duration,
+                about,
             })
         })
         .collect()
