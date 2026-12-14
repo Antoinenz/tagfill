@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.0] - 2026-12-14
+
+- Dailymotion and Niconico are searched through their own search, so files from them are found without a web search engine.
+- A bracketed id in a file name (yt-dlp names files `Title [id].ext`) that looks like no particular site's is now also tried on the sites with plain-looking ids (Reddit, Streamable, Imgur…).
+- Safari cookies: instead of yt-dlp's "Operation not permitted", Tagfill says that macOS needs Full Disk Access for Tagfill to read them, with a button that opens the right settings page.
+
 ## [0.4.2] - 2026-12-14
 
 - macOS: Cmd+C, Cmd+V, Cmd+X and Cmd+A work in text boxes again (the Edit menu used to take those keys without passing them on).
