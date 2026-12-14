@@ -490,8 +490,8 @@ mod live {
             sponsorblock: false,
             web: WebSearch {
                 engine: crate::websearch::Engine::Searxng,
-                brave_key: String::new(),
                 searxng_url: url,
+                ..WebSearch::default()
             },
             cookies: false,
             only: vec![sites::by_name("TikTok").unwrap()],

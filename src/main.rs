@@ -1731,17 +1731,46 @@ impl App {
             egui::ComboBox::from_id_salt("web-engine")
                 .selected_text(match w.engine {
                     Engine::Off => "Off",
+                    Engine::Google => "Built-in (Google)",
                     Engine::Brave => "Brave Search",
                     Engine::Searxng => "SearXNG",
                 })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut w.engine, Engine::Off, "Off");
+                    ui.selectable_value(&mut w.engine, Engine::Google, "Built-in (Google)");
                     ui.selectable_value(&mut w.engine, Engine::Brave, "Brave Search");
                     ui.selectable_value(&mut w.engine, Engine::Searxng, "SearXNG");
                 });
         });
         match w.engine {
             Engine::Off => {}
+            Engine::Google => {
+                let hint = if websearch::builtin_cx().is_some() {
+                    "Tagfill's own; or paste a search engine id"
+                } else {
+                    "paste a Programmable Search Engine id"
+                };
+                ui.add(
+                    egui::TextEdit::singleline(&mut w.google_cx)
+                        .hint_text(hint)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(
+                            "Google's free Programmable Search, no key needed. Google may \
+                             sometimes ask for a break.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+                    if ui.small_button("Make an id").clicked() {
+                        open_path(
+                            "https://programmablesearchengine.google.com/controlpanel/create",
+                        );
+                    }
+                });
+            }
             Engine::Brave => {
                 let hint = if websearch::bundled_key().is_some() {
                     "built-in key; or paste your own"
