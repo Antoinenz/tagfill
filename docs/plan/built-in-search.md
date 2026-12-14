@@ -77,6 +77,7 @@ Sites (one per site Tagfill knows; `*.` covers subdomains):
 *.youtube.com/*
 *.tiktok.com/*
 *.x.com/*
+*.twitter.com/*
 *.douyin.com/*
 *.instagram.com/*
 *.bilibili.com/*
