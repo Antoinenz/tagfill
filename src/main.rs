@@ -5,6 +5,7 @@ mod frames;
 mod identify;
 mod lookup;
 mod menu;
+mod mp4tag;
 mod net;
 mod probe;
 mod sites;

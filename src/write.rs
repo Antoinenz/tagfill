@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::mp4tag;
 use crate::probe::{self, Chapter, Current};
 use crate::tools;
 
@@ -137,6 +138,14 @@ pub struct Done {
     pub backup: Option<PathBuf>,
     /// Files Tagfill created next to it (cover, info.json).
     pub created: Vec<PathBuf>,
+    /// For a file edited in place: the bytes to put back.
+    #[serde(default)]
+    pub patch: Option<mp4tag::Patch>,
+}
+
+/// Where in-place edits keep what they overwrote, on the local disk.
+fn patch_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("Tagfill").join("undo"))
 }
 
 pub fn journal_path() -> Option<PathBuf> {
@@ -277,8 +286,34 @@ pub fn write_one(ffmpeg: &Path, ffprobe: Option<&Path>, change: &Change) -> Resu
     let mtime = meta.modified().ok();
     let mut created = Vec::new();
     let mut backup = None;
+    let mut patch = None;
+    let mut done_in_place = false;
 
-    if change.touches_file() {
+    // MP4 tags and covers go in without copying the file: a few kilobytes
+    // written instead of the whole file read and written again, which is
+    // what makes network shares slow. Chapters still need ffmpeg.
+    if change.touches_file() && change.chapters.is_none() && mp4tag::can_edit(path) {
+        let undo_dir = patch_dir().filter(|_| change.keep_original);
+        if change.keep_original && undo_dir.is_none() {
+            // Nowhere to keep undo data: take the slow way, which keeps the original.
+        } else if let Ok(p) = mp4tag::write_in_place(
+            path,
+            &change.tags,
+            change.cover.as_deref(),
+            undo_dir.as_deref(),
+        ) {
+            if let Some(t) = mtime.filter(|_| change.keep_mtime) {
+                let _ = fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .and_then(|f| f.set_modified(t));
+            }
+            patch = p;
+            done_in_place = true;
+        }
+    }
+
+    if change.touches_file() && !done_in_place {
         let current = probe::read(ffprobe, path);
         if let Some(e) = &current.error {
             return Err(format!("could not read the file: {e}"));
@@ -368,6 +403,7 @@ pub fn write_one(ffmpeg: &Path, ffprobe: Option<&Path>, change: &Change) -> Resu
         path: path.clone(),
         backup,
         created,
+        patch,
     })
 }
 
@@ -426,6 +462,17 @@ pub fn undo(u: &Undo, done_count: &AtomicUsize) -> (Vec<String>, Undo) {
     let mut left = Undo::default();
     for d in &u.done {
         let mut ok = true;
+        if let Some(p) = &d.patch {
+            match mp4tag::restore(p, &d.path) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&p.saved);
+                }
+                Err(e) => {
+                    errors.push(format!("{}: {e}", d.path.display()));
+                    ok = false;
+                }
+            }
+        }
         if let Some(b) = &d.backup {
             if b.exists() {
                 if let Err(e) = replace(b, &d.path) {
@@ -453,6 +500,9 @@ pub fn forget(u: &Undo) {
         if let Some(b) = &d.backup {
             let _ = fs::remove_file(b);
         }
+        if let Some(p) = &d.patch {
+            let _ = fs::remove_file(&p.saved);
+        }
     }
 }
 
@@ -477,6 +527,128 @@ mod tests {
 
     /// Writes tags, a cover and chapters into small test files of several
     /// kinds, reads them back, then undoes. Skipped without ffmpeg.
+    /// `TAGFILL_TEST_MP4=/path/to/copy.mp4 cargo test -- --ignored mp4_real_file`
+    /// (the file is changed, then put back).
+    #[test]
+    #[ignore = "needs TAGFILL_TEST_MP4"]
+    fn mp4_real_file() {
+        let p = PathBuf::from(std::env::var("TAGFILL_TEST_MP4").unwrap());
+        let ffmpeg = have("ffmpeg").unwrap();
+        let ffprobe = have("ffprobe").unwrap();
+        let before = fs::read(&p).unwrap();
+        let change = Change {
+            path: p.clone(),
+            tags: vec![(Field::Title, "Real file".into())],
+            cover: Some(vec![0xff, 0xd8, 0xff, 0xe0]),
+            keep_original: true,
+            ..Default::default()
+        };
+        let n = AtomicUsize::new(0);
+        let out = apply(&ffmpeg, Some(&ffprobe), &[change], &n, None);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.undo.done[0].patch.is_some());
+        let c = probe::read(Some(&ffprobe), &p);
+        assert_eq!(c.tag(&["title"]), Some("Real file"));
+        let decoded = Command::new(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&p)
+            .args(["-f", "null", "-"])
+            .output()
+            .unwrap();
+        assert!(
+            decoded.status.success(),
+            "{}",
+            String::from_utf8_lossy(&decoded.stderr)
+        );
+        if std::env::var("TAGFILL_TEST_KEEP").is_err() {
+            undo(&out.undo, &n);
+            assert_eq!(fs::read(&p).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn mp4_in_place() {
+        let (Some(ffmpeg), Some(ffprobe)) = (have("ffmpeg"), have("ffprobe")) else {
+            eprintln!("ffmpeg not found; skipped");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("tagfill-inplace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cover = {
+            let img = image::RgbImage::from_pixel(32, 32, image::Rgb([200, 20, 20]));
+            let mut v = Vec::new();
+            image::DynamicImage::ImageRgb8(img)
+                .write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Jpeg)
+                .unwrap();
+            v
+        };
+        for (name, faststart, video) in [
+            ("start.mp4", true, true),
+            ("end.mp4", false, true),
+            ("song.m4a", false, false),
+        ] {
+            let p = dir.join(name);
+            let mut cmd = Command::new(&ffmpeg);
+            cmd.args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=2"]);
+            if video {
+                cmd.args(["-f", "lavfi", "-i", "color=c=red:s=64x64:d=2"]);
+            }
+            if faststart {
+                cmd.args(["-movflags", "+faststart"]);
+            }
+            cmd.args(["-metadata", "album=Kept"]);
+            assert!(cmd.arg(&p).status().unwrap().success());
+            let before = fs::read(&p).unwrap();
+            let change = Change {
+                path: p.clone(),
+                tags: vec![
+                    (Field::Title, "In place".into()),
+                    (Field::Artist, "Uploader".into()),
+                    (Field::Description, "Line one\nline two".into()),
+                    (Field::Link, "https://example.com/v".into()),
+                ],
+                cover: Some(cover.clone()),
+                keep_mtime: true,
+                keep_original: true,
+                ..Default::default()
+            };
+            let n = AtomicUsize::new(0);
+            let out = apply(&ffmpeg, Some(&ffprobe), &[change], &n, None);
+            assert!(out.errors.is_empty(), "{name}: {:?}", out.errors);
+            let d = &out.undo.done[0];
+            assert!(
+                d.patch.is_some() && d.backup.is_none(),
+                "{name}: not in place"
+            );
+            let c = probe::read(Some(&ffprobe), &p);
+            assert_eq!(c.tag(&["title"]), Some("In place"), "{name}");
+            assert_eq!(c.tag(&["artist"]), Some("Uploader"), "{name}");
+            assert_eq!(c.tag(&["album"]), Some("Kept"), "{name}");
+            assert_eq!(c.tag(&["comment"]), Some("https://example.com/v"), "{name}");
+            assert!(c.has_cover(), "{name}: no cover");
+            // Still plays from start to end.
+            let decoded = Command::new(&ffmpeg)
+                .args(["-v", "error", "-xerror", "-i"])
+                .arg(&p)
+                .args(["-f", "null", "-"])
+                .output()
+                .unwrap();
+            assert!(
+                decoded.status.success() && decoded.stderr.is_empty(),
+                "{name}: {}",
+                String::from_utf8_lossy(&decoded.stderr)
+            );
+            let (errors, left) = undo(&out.undo, &n);
+            assert!(
+                errors.is_empty() && left.done.is_empty(),
+                "{name}: {errors:?}"
+            );
+            assert_eq!(fs::read(&p).unwrap(), before, "{name}: undo");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn writes_and_undoes() {
         let (Some(ffmpeg), Some(ffprobe)) = (have("ffmpeg"), have("ffprobe")) else {
